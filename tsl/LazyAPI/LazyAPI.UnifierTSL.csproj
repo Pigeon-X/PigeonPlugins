@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>LazyAPI</AssemblyName>
+    <Version>1.0.3.1</Version>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="source/TimingPlugin.cs;source/Utility/TimingUtils.cs;source/Placeholders/*.cs" />
+    <Reference Include="UnifierTSL" HintPath="$(UtslReferenceDir)/UnifierTSL.dll" Private="false" />
+    <Reference Include="OTAPI" HintPath="$(UtslReferenceDir)/OTAPI.dll" Private="false" />
+    <Reference Include="TShockAPI" HintPath="$(TShockReferenceDir)/TShockAPI.dll" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,4 +1,3 @@
-using LazyAPI.Utility;
 using Terraria;
 using TerrariaApi.Server;
 
@@ -14,21 +13,6 @@ public class PluginContainer(Main game) : LazyPlugin(game)
 
     public override void Initialize()
     {
-        ServerApi.Hooks.GamePostUpdate.Register(this, PostUpdate);
-    }
-
-    private static void PostUpdate(EventArgs _)
-    {
-        ++TimingUtils.Timer;
-
-        while (TimingUtils.scheduled.TryPeek(out var action, out var time))
-        {
-            if (time > TimingUtils.Timer)
-            {
-                break;
-            }
-            action();
-            TimingUtils.scheduled.Dequeue();
-        }
+        // TimingPlugin owns the native world update subscription.
     }
 }

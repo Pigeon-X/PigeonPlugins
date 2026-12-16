@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>Pigeon.CustomPlayer.DimensionLevel</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="UnifierTSL"><HintPath>$(NativeRoot)/UnifierTSL.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TShockAPI"><HintPath>$(NativeRoot)/plugins/TShockAPI/TShockAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI"><HintPath>$(NativeRoot)/Core/bin/OTAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.Data.Sqlite"><HintPath>$(NativeRoot)/Core/bin/Microsoft.Data.Sqlite.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(NativeRoot)/Core/bin/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <ProjectReference Include="../../StatusTextManager/StatusTextManager.UnifierTSL.csproj"><Private>false</Private></ProjectReference>
+  </ItemGroup>
+</Project>
