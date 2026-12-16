@@ -1,41 +1,35 @@
-﻿using LinqToDB;
+using LinqToDB;
 using LinqToDB.Data;
 using TShockAPI;
-using TShockAPI.DB;
-using SqlType = TShockAPI.DB.SqlType;
 
 namespace LazyAPI.Database;
 
 public abstract class RecordBase<T> where T : RecordBase<T>
 {
+    // Reuse TShock's resolved provider and path. Never dispose its shared DataConnection.
+    protected static string ConnectionString = TShock.DB.ConnectionString
+        ?? throw new InvalidOperationException("Initialize TShock before opening a LazyAPI context.");
+
     public class Context : DataConnection
     {
-        public ITable<T> Records => this.GetTable<T>();
+        public ITable<T> Records { get; }
+        protected readonly string? TableName;
 
-        private static string GetProvider()
+        public Context(string? tableName) : base(new DataOptions().UseConnectionString(
+            TShock.DB.DataProvider, RecordBase<T>.ConnectionString))
         {
-            return TShock.DB.GetSqlType() switch
+            try
             {
-                SqlType.Mysql => ProviderName.MySql,
-                SqlType.Sqlite => ProviderName.SQLiteMS,
-                SqlType.Postgres => ProviderName.PostgreSQL,
-                _ => "",
-            };
-        }
-        
-        
-        public Context(string? tableName) : base(new DataOptions().UseConnectionString(GetProvider(), RecordBase<T>.ConnectionString))
-        {
-            this.MappingSchema.AddScalarType(typeof(string), new LinqToDB.SqlQuery.SqlDataType(DataType.NVarChar, 255));
-            this.CreateTable<T>(tableName, tableOptions: TableOptions.CreateIfNotExists);
+                TableName = tableName;
+                Records = this.CreateTable<T>(tableName, tableOptions: TableOptions.CreateIfNotExists);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
     }
 
-    internal static Context GetContext(string? tableName)
-    {
-        return new(tableName);
-    }
-
-    // ReSharper disable once StaticMemberInGenericType
-    protected static string ConnectionString = TShock.DB.ConnectionString.Replace(",Version=3", "");
+    internal static Context GetContext(string? tableName) => new(tableName);
 }

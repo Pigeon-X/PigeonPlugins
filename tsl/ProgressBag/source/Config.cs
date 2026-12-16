@@ -1,4 +1,4 @@
-﻿using LazyAPI.Attributes;
+using LazyAPI.Attributes;
 using LazyAPI.ConfigFiles;
 using LazyAPI.Utility;
 
@@ -59,12 +59,29 @@ public class Config : JsonConfigBase<Config>
         }
     }
 
+    internal static bool TryClaim(Bag bag, string name)
+    {
+        // All world dispatchers share this file. Reserve once before invoking any external command.
+        lock (Gate)
+        {
+            if (!Instance.Bag.Contains(bag) || bag.Receive.Contains(name)) return false;
+            bag.Receive.Add(name);
+            try { Save(); }
+            catch
+            {
+                bag.Receive.Remove(name);
+                throw;
+            }
+            return true;
+        }
+    }
+
     public void Reset()
     {
-        foreach (var bag in this.Bag)
+        lock (Gate)
         {
-            bag.Receive.Clear();
+            foreach (var bag in Instance.Bag) bag.Receive.Clear();
+            Save();
         }
-        this.SaveTo();
     }
 }

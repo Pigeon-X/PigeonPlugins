@@ -1,12 +1,12 @@
-﻿using LazyAPI;
+using LazyAPI;
 using LazyAPI.Extensions;
-using Terraria;
-using TerrariaApi.Server;
+using UnifierTSL;
+using UnifierTSL.Plugins;
 using TShockAPI;
 
 namespace ProgressBag;
 
-[ApiVersion(2, 1)]
+[PluginMetadata("ProgressBag", "1.0.1.8", "少司命", "进度礼包")]
 public class Plugin : LazyPlugin
 {
     public override string Author => "少司命";
@@ -14,26 +14,14 @@ public class Plugin : LazyPlugin
     public override string Description => GetString("进度礼包");
 
     public override string Name => System.Reflection.Assembly.GetExecutingAssembly().GetName().Name!;
-    public override Version Version => new Version(1, 0, 1, 7);
+    public override Version Version => new Version(1, 0, 1, 8);
 
-    public Plugin(Main game) : base(game)
-    {
-        this.Order = 3;
-    }
-    public override void Initialize()
-    {
-        Commands.ChatCommands.Add(new Command("bag.use", this.GiftBag, "礼包", "bag"));
-    }
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            Commands.ChatCommands.RemoveAll(f => f.CommandDelegate == this.GiftBag);
-        }
-        base.Dispose(disposing);
-    }
+    public override void Initialize() =>
+        RegisterCommand(new Command("bag.use", GiftBag, "礼包", "bag") { AllowServer = false });
+
     public bool ReceiveBag(TSPlayer Player, Bag bag, bool msg = true)
     {
+        if (!Player.RealPlayer || !Player.Active || Player.GetCurrentServer() == null) return false;
         if (!Player.ProgressComplete(bag.Limit))
         {
             if (msg)
@@ -52,24 +40,26 @@ public class Plugin : LazyPlugin
 
             return false;
         }
-        if (!bag.Receive.Contains(Player.Name))
+        if (Config.TryClaim(bag, Player.Name))
         {
             foreach (var award in bag.Award)
             {
                 Player.GiveItem(award.netID, award.stack, award.prefix);
             }
+            bool complete = true;
             foreach (var cmd in bag.Command)
+                complete &= Player.HandleCommand(cmd);
+            if (!complete)
             {
-                Player.HandleCommand(cmd);
+                Player.SendErrorMessage("礼包已记录，部分命令执行失败，请联系管理员核对。");
+                return false;
             }
-            TShock.Log.Write(GetString($"[进度礼包]: {Player.Name} 领取了 {bag.Name}"), System.Diagnostics.TraceLevel.Info);
+            UnifierApi.Logger.Info(GetString($"[进度礼包]: {Player.Name} 领取了 {bag.Name}"));
             if (msg)
             {
                 Player.SendSuccessMessage(GetString("领取成功 [{0}] 礼包"), bag.Name);
             }
 
-            bag.Receive.Add(Player.Name);
-            Config.Save();
             return true;
         }
         else
@@ -85,6 +75,7 @@ public class Plugin : LazyPlugin
 
     private void GiftBag(CommandArgs args)
     {
+        if (args.Player == null) return;
         void ShowBag(List<string> line)
         {
             if (!PaginationTools.TryParsePageNumber(args.Parameters, 1, args.Player, out var pageNumber))
@@ -109,7 +100,7 @@ public class Plugin : LazyPlugin
             args.Player.SendInfoMessage(GetString("/bag list"));
             args.Player.SendInfoMessage(GetString("/bag rall"));
             args.Player.SendInfoMessage(GetString("/bag r <礼包名称>"));
-            args.Player.SendInfoMessage(GetString("/bag reload"));
+
             args.Player.SendInfoMessage(GetString("/bag reset"));
         }
         else if (args.Parameters.Count >= 1 && args.Parameters[0] == "list")

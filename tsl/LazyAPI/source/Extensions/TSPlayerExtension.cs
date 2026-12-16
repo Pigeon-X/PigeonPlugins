@@ -1,6 +1,7 @@
-﻿using LazyAPI.Enums;
+using LazyAPI.Enums;
 using LazyAPI.Utility;
 using Microsoft.Xna.Framework;
+using PacketTypes = TrProtocol.MessageID;
 using TShockAPI;
 
 namespace LazyAPI.Extensions;
@@ -9,21 +10,22 @@ public static class TSPlayerExtension
     private static readonly string combatTextFormat = new string('\n', 20) + "{0}" + new string('\n', 20);
     public static void SendCombatText(this TSPlayer player, string message, Color color, bool visableToOthers = true)
     {
-        (visableToOthers ? TSPlayer.All : player).SendData(PacketTypes.CreateCombatTextExtended, message, (int) color.PackedValue, player.X, player.Y);
+        if (!player.RealPlayer || player.GetCurrentServer() is not { } world) return;
+        (visableToOthers ? new TSPlayerAll(world) : player).SendData(PacketTypes.CombatTextString, message, (int) color.PackedValue, player.X, player.Y);
     }
     public static void SendStatusMessage(this TSPlayer player, string message)
     {
-        player.SendData(PacketTypes.Status, string.Format(combatTextFormat, message));
+        player.SendData(PacketTypes.StatusText, string.Format(combatTextFormat, message));
     }
 
     public static void SendPlayerUpdate(this TSPlayer player)
     {
-        player.SendData(PacketTypes.PlayerUpdate, "", player.Index);
+        player.SendData(PacketTypes.PlayerControls, "", player.Index);
     }
 
     public static void SendPlayerSlot(this TSPlayer player, int slot)
     {
-        player.SendData(PacketTypes.PlayerSlot, "", slot);
+        player.SendData(PacketTypes.SyncEquipment, "", player.Index, slot);
     }
 
     public static Dictionary<string, bool> GetProgress(this TSPlayer Player)
@@ -34,6 +36,8 @@ public static class TSPlayerExtension
 
     public static bool ProgressComplete(this TSPlayer Player, IEnumerable<string> names)
     {
+        var player = Player.TPlayer;
+        var world = GameProgress.ResolveWorld(player);
         foreach (var name in names)
         {
             var orParts = name.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -46,8 +50,8 @@ public static class TSPlayerExtension
 
                 if (GameProgress.DefaultProgressNames.TryGetValue(key, out var pm))
                 {
-                    var status = pm.GetStatus(Player.TPlayer);
-                    orResult |= negate ? !status : status;
+                    if (GameProgress.TryGetStatus(pm, world, player, out bool status))
+                        orResult |= negate ? !status : status;
                 }
             }
             if (!orResult)
@@ -61,28 +65,9 @@ public static class TSPlayerExtension
 
     public static bool ProgressComplete(this TSPlayer Player, IEnumerable<ProgressType> progresses)
     {
-        foreach (var progressGroup in progresses)
-        {
-            var matched = false;
-            foreach (var flag in Enum.GetValues<ProgressType>())
-            {
-                if (progressGroup.HasFlag(flag))
-                {
-                    if (GameProgress.DefaultProgressTypes.TryGetValue(flag, out var pm))
-                    {
-                        if (pm.GetStatus(Player.TPlayer))
-                        {
-                            matched = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!matched)
-            {
-                return false;
-            }
-        }
-        return true;
+        var player = Player.TPlayer;
+        var world = GameProgress.ResolveWorld(player);
+        return progresses.All(type => GameProgress.DefaultProgressTypes.TryGetValue(type, out var map)
+            && GameProgress.TryGetStatus(map, world, player, out bool status) && status);
     }
 }

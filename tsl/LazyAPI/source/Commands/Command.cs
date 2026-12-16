@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using TShockAPI;
 
 namespace LazyAPI.Commands;
@@ -42,7 +42,7 @@ internal partial class Command : CommandBase
 
     public override ParseResult TryParse(CommandArgs args, int current)
     {
-        if (!this.CheckPlayer(args.Player))
+        if (!this.CheckPlayer(args.ExecutorActor))
         {
             return this.GetResult(0);
         }

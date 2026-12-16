@@ -1,4 +1,4 @@
-﻿using LazyAPI.Attributes;
+using LazyAPI.Attributes;
 using System.Reflection;
 using TShockAPI;
 
@@ -20,17 +20,16 @@ internal abstract class CommandBase
     protected string? info;
 
     public abstract ParseResult TryParse(CommandArgs args, int current);
-    public override string? ToString()
+    public override string ToString()
     {
-        return this.info;
+        return this.info ?? string.Empty;
     }
 
     protected CommandBase(MemberInfo member)
     {
         this.permissions =
         [
-            .. member.GetCustomAttributes<Permission>().Select(p => p.Name)
-,
+            .. member.GetCustomAttributes<Permission>().Select(p => p.Name),
             .. member.GetCustomAttributes<PermissionsAttribute>().Select(p => p.perm),
         ];
         if (member.GetCustomAttribute<RealPlayerAttribute>() != null)

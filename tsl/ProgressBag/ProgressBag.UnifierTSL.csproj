@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../LazyAPI/LazyAPI.props" />
+  <PropertyGroup>
+    <AssemblyName>ProgressBag</AssemblyName>
+    <Version>1.0.1.8</Version>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="source/*.cs" />
+    <EmbeddedResource Include="i18n/en-US.po" LogicalName="i18n.en-US.po" WithCulture="false" />
+  </ItemGroup>
+</Project>

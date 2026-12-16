@@ -1,4 +1,4 @@
-﻿using TShockAPI;
+using TShockAPI;
 
 namespace LazyAPI.Commands;
 
@@ -26,11 +26,11 @@ internal partial class Command
                 return this.GetResult(1);
             }
 
-            args.Player.SendInfoMessage(GetString("available usage:"));
+            args.ExecutorActor.SendInfoMessage(GetString("available usage:"));
             foreach (var sub in this.parent._dict.Values.SelectMany(subs => subs).Concat(this.parent._main).Distinct()
-                         .Where(sub => sub.CanExec(args.Player)))
+                         .Where(sub => sub.CanExec(args.ExecutorActor)))
             {
-                args.Player.SendInfoMessage(sub.ToString());
+                args.ExecutorActor.SendInfoMessage(sub.ToString());
             }
 
             return this.GetResult(0);

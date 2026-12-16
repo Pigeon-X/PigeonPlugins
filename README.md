@@ -2,15 +2,18 @@
 
 独立维护的鸽子服插件源码仓库。
 
-**本仓库是所有独立 TShock / TSL 插件的唯一源码权威。** 插件库（`_参考资料\插件库`）
-只保留产物、配置模板与指向本仓库的出处记录，不再存放第二份源码。
+独立 TShock 和 UTSL 插件、共享库统一提交到 [Pigeon-X/PigeonPlugins](https://github.com/Pigeon-X/PigeonPlugins)。
+PGameAPI 和机器人模块提交到 [Pigeon-X/PGameAPI](https://github.com/Pigeon-X/PGameAPI)。
+新增功能优先扩展现有插件。新增插件前先沟通，不另建仓库。外部项目镜像用于源码对照。
+
+UTSL 插件移植请从 [LazyAPI 共享依赖与构建说明](tsl/LazyAPI/README.md) 和 [ProgressBag 示例](tsl/ProgressBag/ProgressBag.UnifierTSL.csproj) 开始。
 
 ## 目录
 
 - tshock/：TShock 6.2.x 独立插件。
 - tsl/：UnifierTSL / TSL 独立插件与必要共享库。
 - tshock/Shared/：公共源码（上游 UnrealMultiple 的 `Shared` 约定），由 `template.targets` 统一引入。
-- tshock/SourceGen/：Roslyn 源生成器，供 tshock 与 tsl 的 LazyAPI 共用。
+- tshock/SourceGen/：Roslyn 源生成器，供 TShock 侧 LazyAPI 使用。UTSL 版按世界上下文读取进度。
 - tshock/LazyAPI/：TShock 侧 LazyAPI，Chameleon / PlayerSpeed / ProgressBag 等依赖它。
 - template.targets：仓库级构建模板。**必须存在于仓库根**——`tshock/` 下多数 `.csproj`
   都是 `<Import Project="..\..\template.targets" />`，缺了它这些工程无法还原与编译。
@@ -44,7 +47,7 @@ out\Release\
 
 TShock：AntiCheatingTool、FixTools、TileHelper、CGive、HelpPlus、PlayerReward、CommandTool、PlaceholderAPI、Chameleon、MapTp、TeleportRequest、VeinMiner、ProgressBag、PlayerSpeed、RandomFishingLoot、RandRespawn、PersonalPermission、PerPlayerLoot、SwitchCommands、VotePlus、LazyAPI、PermaBuff、Permabuffs、PeaceMode。
 
-TSL：LazyAPI、Chrome.Title、PlaceholderAPI、CommandTool、AntiCheatingTool、FixTools、145修复小公举、MapTp、TeleportRequest、ProgressBag、CGive、VeinMiner、TileHelper、HotReload。
+TSL：LazyAPI（含 PlaceholderAPI）、Chrome.Title、CommandTool、AntiCheatingTool、FixTools、145修复小公举、MapTp、TeleportRequest、ProgressBag、CGive、VeinMiner、TileHelper、HotReload。
 
 ### ProgressControls 的归属（2026-10-12 源码排重）
 
@@ -56,11 +59,7 @@ TSL：LazyAPI、Chrome.Title、PlaceholderAPI、CommandTool、AntiCheatingTool�
 - `tshock/ProgressControls/` 与 `tsl/ProgressControls/source/` 是**同一份旧实现的历史副本**
   （两份之间 5/5 文件逐字节相同），**均已删除**（提交 `435870a` + 本次）。
 - 删除依据：总策划 2026-10-12 派单「源码只保留一份权威实现；`tsl` 那份不用单独保留」。
-- ⚠ 顺带记录：`tsl/` 下其它工程（CGive / Chrome.Title / CommandTool / LazyAPI / MapTp /
-  PlaceholderAPI / ProgressBag / StatusTextManager / TeleportRequest / VeinMiner）的
-  `<Import Project="..\..\template.targets" />` 从 `source/` 出发只上溯到 `tsl/`，
-  找不到仓库根的 `template.targets`，`dotnet build` 会报 **NETSDK1013**；
-  需要 15-UTSL 侧确认改 Import 深度（`..\..\..\`）还是另有构建入口。（本仓库未改。）
+- UTSL 版 LazyAPI 与 ProgressBag 由各自目录中的 *.UnifierTSL.csproj 构建。
 
 ### PermaBuff 与 Permabuffs 是两支不同的插件
 

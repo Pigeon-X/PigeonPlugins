@@ -1,4 +1,4 @@
-﻿using Terraria;
+using Terraria;
 using TShockAPI;
 
 namespace LazyAPI.Extensions;
@@ -12,6 +12,6 @@ public static class ItemExtension
             return;
         }
 
-        TShock.Players[tuple.Item1].SendData(PacketTypes.PlayerSlot, "", tuple.Item1, tuple.Item2);
+        TShock.Players[tuple.Item1]?.SendPlayerSlot(tuple.Item2);
     }
 }

@@ -24,9 +24,6 @@ public class Hooks
 
     public static void OnGetText(Dictionary<string, string> list, TSPlayer player)
     {
-        if (PreGetText != null)
-        {
-            PreGetText!(new GetTextArgs(list, player));
-        }
+        PreGetText?.Invoke(new GetTextArgs(list, player));
     }
 }

@@ -1,4 +1,4 @@
-﻿using LinqToDB;
+using LinqToDB;
 using LinqToDB.Mapping;
 using TShockAPI;
 
@@ -14,7 +14,7 @@ public abstract class PlayerRecordBase<T> : RecordBase<T> where T : PlayerRecord
             {
                 var t = Activator.CreateInstance<T>();
                 t.Name = name;
-                this.Insert(t);
+                this.Insert(t, tableName: this.TableName);
             }
 
             return this.Records.Where(t => t.Name == name);

@@ -38,7 +38,7 @@ public static class RestHelper
                 }
             }
 
-            return @delegate(null, args);
+            return @delegate(null, args) ?? new RestObject("500") { Error = "Empty REST response." };
         };
     }
 
@@ -46,18 +46,27 @@ public static class RestHelper
     {
         foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public))
         {
+            if (method.IsSpecialName) continue;
+            if (method.GetParameters().FirstOrDefault()?.ParameterType != typeof(RestRequestArgs))
+                throw new InvalidOperationException($"{type.Name}.{method.Name} must take RestRequestArgs first.");
             var parser = ParseCommand(method);
-            if (parser == null)
-            {
-                continue;
-            }
             var sp = method.GetCustomAttribute<RestPathAttribute>() is RestPathAttribute path ? path.alias : method.Name;
-            TShock.RestApi.Register(new SecureRestCommand($"/{name}/{sp}", parser,
+            var api = TShock.RestApi;
+            // This UTSL build exposes Register, but no public unregister operation.
+            var registry = typeof(Rest).GetField("commands", BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(api) as List<RestCommand> ?? throw new MissingFieldException("Rest.commands");
+            var route = new SecureRestCommand($"/{name}/{sp}", parser,
                 [
-                    .. method.GetCustomAttributes<Permission>().Select(p => p.Name)
-,
+                    .. method.GetCustomAttributes<Permission>().Select(p => p.Name),
                     .. method.GetCustomAttributes<PermissionsAttribute>().Select(p => p.perm),
-                ]));
+                ]);
+            lock (registry)
+            {
+                if (registry.Any(r => string.Equals(r.UriTemplate, route.UriTemplate, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException($"REST route {route.UriTemplate} already exists.");
+                api.Register(route);
+            }
+            plugin.OnUnload(() => { lock (registry) registry.Remove(route); });
             Console.WriteLine(GetString($"[{plugin.Name}] rest endpoint registered: /{name}/{sp}"));
         }
     }

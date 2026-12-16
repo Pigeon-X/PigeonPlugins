@@ -46,6 +46,9 @@ internal static class CommandHelper
 
         foreach (var func in type.GetMethods(BindingFlags.Public | BindingFlags.Static))
         {
+            if (func.IsSpecialName) continue;
+            if (func.GetParameters().FirstOrDefault()?.ParameterType != typeof(CommandArgs))
+                throw new InvalidOperationException($"{type.Name}.{func.Name} must take CommandArgs first.");
             if (func.GetCustomAttribute<MainAttribute>() != null)
             {
                 result.Add(null, new SingleCommand(func, prefix));
@@ -74,8 +77,8 @@ internal static class CommandHelper
             return;
         }
 
-        args.Player.SendInfoMessage(GetString($"most match: {result.current}"));
-        args.Player.SendInfoMessage(GetString("use subcommand `help` for more usage"));
+        args.ExecutorActor.SendInfoMessage(GetString($"most match: {result.current}"));
+        args.ExecutorActor.SendInfoMessage(GetString("use subcommand `help` for more usage"));
     }
 
     private static IEnumerable<string> GetCommandAlias(MemberInfo info)
@@ -98,18 +101,11 @@ internal static class CommandHelper
     }
 
 
-    internal static string[] Register(Type type)
+    internal static TShockAPI.Command Build(Type type)
     {
-        if (!(type.IsAbstract && type.IsSealed))
-        {
-            Console.WriteLine($"Command `{type.FullName}` should be static");
-        }
         var names = GetCommandAlias(type).ToArray();
         var tree = BuildTree(type, AliasToString(names));
 
-        TShockAPI.Commands.ChatCommands.Add(new TShockAPI.Command(args => ParseCommand(tree, args),
-            names));
-
-        return names;
+        return new TShockAPI.Command(args => ParseCommand(tree, args), names);
     }
 }

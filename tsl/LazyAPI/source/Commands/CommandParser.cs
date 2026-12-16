@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using TShockAPI;
 using TShockAPI.DB;
 
@@ -62,7 +62,7 @@ internal static class CommandParser
         return false;
     }
 
-    private static bool TryParseAccount(string arg, out object obj)
+    private static bool TryParseAccount(string arg, [MaybeNullWhen(false)] out object obj)
     {
         var account = TryParseInt(arg, out var t) 
             ? TShock.UserAccounts.GetUserAccountByID((int)t) 

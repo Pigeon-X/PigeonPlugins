@@ -1,4 +1,4 @@
-﻿using TShockAPI;
+using TShockAPI;
 
 namespace LazyAPI.Database;
 
@@ -17,7 +17,15 @@ public static class Db
     public static DisposableQuery<T> Get<T>(string name, string? tableName = null) where T : PlayerRecordBase<T>
     {
         var context = PlayerRecordBase<T>.GetContext(tableName);
-        return new DisposableQuery<T>(context.Get(name), context);
+        try
+        {
+            return new DisposableQuery<T>(context.Get(name), context);
+        }
+        catch
+        {
+            context.Dispose();
+            throw;
+        }
     }
 
     public static DisposableQuery<T> Get<T>(this TSPlayer player, string? tableName = null) where T : PlayerRecordBase<T>

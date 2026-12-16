@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Terraria;
+using UnifierTSL.Servers;
 
 namespace LazyAPI.ConfigFiles.JsonData;
 
@@ -20,13 +21,17 @@ public class ItemData
         };
     }
 
-    public static implicit operator Item(ItemData data)
+    public static implicit operator Item(ItemData data) =>
+        data.ToItem(Utility.GameProgress.ResolveWorld(null)
+            ?? throw new InvalidOperationException("Use ItemData.ToItem(world) in multi-world hosts."));
+
+    public Item ToItem(ServerContext world)
     {
         var item = new Item();
-        item.SetDefaults(data.type);
-        item.stack = data.stack;
-        item.prefix = data.prefix;
-        item.favorited = data.favorited;
+        item.SetDefaults(world, type);
+        item.stack = stack;
+        item.prefix = prefix;
+        item.favorited = favorited;
         return item;
     }
 }

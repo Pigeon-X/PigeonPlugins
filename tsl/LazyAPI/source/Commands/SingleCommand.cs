@@ -1,4 +1,4 @@
-﻿using MonoMod.Utils;
+using MonoMod.Utils;
 using System.Reflection;
 using System.Text;
 using TShockAPI;
@@ -45,7 +45,7 @@ internal partial class SingleCommand : CommandBase
             return this.GetResult(unmatched);
         }
 
-        if (this.CheckPlayer(args.Player))
+        if (this.CheckPlayer(args.ExecutorActor))
         {
             this.method(null, a);
         }

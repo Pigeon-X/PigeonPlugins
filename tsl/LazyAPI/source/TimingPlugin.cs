@@ -6,9 +6,10 @@ using UnifierTSL.Plugins;
 
 namespace LazyAPI;
 
-[PluginMetadata("LazyAPI", "1.0.3.1", "cc004 & members of UnrealMultiple", "LazyAPI timing and placeholders")]
+[PluginMetadata("LazyAPI", "1.1.0", "cc004 & members of UnrealMultiple, Pigeon-X", "LazyAPI for UTSL")]
 public sealed class TimingPlugin : BasePlugin
 {
+    public override int InitializationOrder => 4;
     private CancellationTokenSource? lifetime;
     private Task clock = Task.CompletedTask;
 
@@ -16,6 +17,7 @@ public sealed class TimingPlugin : BasePlugin
         ImmutableArray<PluginInitInfo> previous, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (lifetime is not null) throw new InvalidOperationException("LazyAPI is already running.");
         lifetime = new CancellationTokenSource();
         clock = RunClockAsync(lifetime.Token);
         return Task.CompletedTask;
@@ -61,8 +63,17 @@ public sealed class TimingPlugin : BasePlugin
     {
         if (lifetime is null) return;
         lifetime.Cancel();
-        await clock.ConfigureAwait(false);
-        lifetime.Dispose();
-        lifetime = null;
+        try { await clock.ConfigureAwait(false); }
+        finally
+        {
+            TimingUtils.Clear();
+            lifetime.Dispose();
+            lifetime = null;
+        }
+    }
+
+    public override ValueTask DisposeAsync(bool isDisposing)
+    {
+        return isDisposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
     }
 }

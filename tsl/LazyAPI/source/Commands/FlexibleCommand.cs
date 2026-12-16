@@ -1,4 +1,4 @@
-﻿using MonoMod.Utils;
+using MonoMod.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -48,7 +48,7 @@ internal class FlexibleCommand : CommandBase
             return this.GetResult(unmatched);
         }
 
-        if (this.CheckPlayer(args.Player))
+        if (this.CheckPlayer(args.ExecutorActor))
         {
             this.method(null, a);
         }
