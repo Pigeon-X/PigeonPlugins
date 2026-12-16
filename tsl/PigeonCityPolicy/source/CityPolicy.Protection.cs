@@ -1,6 +1,7 @@
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
+using TrProtocol;
 using TrProtocol.NetPackets;
 using TShockAPI;
 using UnifierTSL.Events.Core;
@@ -13,6 +14,12 @@ public sealed partial class CityPolicy
 {
     private void BindProtection()
     {
+        RestrictInteraction<RequestReadSign>();
+        RestrictInteraction<ReadSign>();
+        RestrictInteraction<HitSwitch>();
+        RestrictInteraction<RequestChestOpen>();
+        RestrictInteraction<QuickStackChests>();
+
         Bind(() => NetPacketHandler.Register<ChangeDoor>(ValidateDoor, HandlerPriority.BelowNormal),
              () => NetPacketHandler.UnRegister<ChangeDoor>(ValidateDoor));
 
@@ -23,6 +30,23 @@ public sealed partial class CityPolicy
              () => On.Terraria.Projectile.ExplodeCrackedTiles -= ExplodeCrackedTiles);
         Bind(() => On.Terraria.Projectile.Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks += SpreadMaterial,
              () => On.Terraria.Projectile.Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks -= SpreadMaterial);
+    }
+
+    private void RestrictInteraction<T>() where T : struct, INetPacket
+    {
+        Bind(() => NetPacketHandler.Register<T>(CheckInteraction, HandlerPriority.Higher),
+             () => NetPacketHandler.UnRegister<T>(CheckInteraction));
+    }
+
+    private void CheckInteraction<T>(ref ReceivePacketEvent<T> args) where T : struct, INetPacket
+    {
+        if (!IsCity(args.Server) || args.HandleMode != PacketHandleMode.None) return;
+        var player = TShock.Players[args.Who];
+        if (player is { FinishedHandshake: true } && player.GetCurrentServer() == args.Server &&
+            player.HasPermission(Permissions.antibuild)) return;
+
+        args.HandleMode = PacketHandleMode.Cancel;
+        args.StopPropagation = true;
     }
 
     private void ValidateDoor(ref ReceivePacketEvent<ChangeDoor> args)
@@ -42,7 +66,8 @@ public sealed partial class CityPolicy
 
         if (valid)
         {
-            if (!player!.HasBuildPermission(x, y, shouldWarnPlayer: false))
+            if (!player!.HasPermission(Permissions.antibuild) ||
+                !player.HasBuildPermission(x, y, shouldWarnPlayer: false))
             {
                 args.StopPropagation = true;
                 args.HandleMode = PacketHandleMode.Cancel;

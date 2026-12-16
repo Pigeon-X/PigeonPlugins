@@ -12,7 +12,7 @@ using UnifierTSL.Servers;
 
 namespace PigeonCityPolicy;
 
-[PluginMetadata("PigeonCityPolicy", "0.1.2", "Pigeon", "Fixed map and world rules for the UTSL city")]
+[PluginMetadata("PigeonCityPolicy", "0.1.3", "Pigeon", "Fixed map and world rules for the UTSL city")]
 public sealed partial class CityPolicy : BasePlugin
 {
     public sealed class Settings
