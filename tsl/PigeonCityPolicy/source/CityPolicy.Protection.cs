@@ -42,6 +42,14 @@ public sealed partial class CityPolicy
 
         if (valid)
         {
+            if (!player!.HasBuildPermission(x, y, shouldWarnPlayer: false))
+            {
+                args.StopPropagation = true;
+                args.HandleMode = PacketHandleMode.Cancel;
+                player.SendTileSquareCentered(x, y, 7);
+                return;
+            }
+
             var tile = server.Main.tile[x, y];
             valid = tile.active() && ((byte)packet.ChangeType, tile.type) switch
             {
