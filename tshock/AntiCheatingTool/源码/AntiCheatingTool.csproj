@@ -8,8 +8,8 @@
     <AssemblyName>AntiCheatingTool</AssemblyName>
     <RootNamespace>AntiCheatingTool</RootNamespace>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <TShockRoot Condition="'$(TShockRoot)' == ''">D:\59934\Desktop\TShock6.2.1一键部署包\payload</TShockRoot>
-    <NuGetRoot Condition="'$(NuGetRoot)' == ''">C:\Users\59934\.nuget\packages</NuGetRoot>
+    <TShockRoot Condition="'$(TShockRoot)' == ''">$(TSHOCK_ROOT)</TShockRoot>
+    <NuGetRoot Condition="'$(NuGetRoot)' == ''">$(NuGetPackageRoot)</NuGetRoot>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="TShockAPI"><HintPath>$(TShockRoot)\ServerPlugins\TShockAPI.dll</HintPath><Private>false</Private></Reference>

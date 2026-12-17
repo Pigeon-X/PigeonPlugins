@@ -1,6 +1,7 @@
-using Microsoft.Xna.Framework;
+﻿using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
+using Terraria.Net;
 using TShockAPI;
 using static FixTools.FixTools;
 using static FixTools.Utils;
@@ -14,6 +15,9 @@ internal class FixStartInvasion
     public static void StartInvasion(TSPlayer plr)
     {
         if (!plr.TPlayer.controlUseItem) return;
+
+        var server = plr.GetCurrentServer();
+        if (server == null) return;
 
         // 检查玩家选中的物品是否为入侵召唤物
         var sel = plr.SelectedItem;
@@ -43,7 +47,7 @@ internal class FixStartInvasion
                 Invtype = 3;
                 break;
             case ItemID.TempleKey: // 石后神庙钥匙召唤火星暴乱
-                if (Main.hardMode && NPC.downedGolemBoss && Config.MartianEvent)
+                if (server.Main.hardMode && server.NPC.downedGolemBoss && Config.MartianEvent)
                     Invtype = 4;
                 break;
             default:
@@ -54,10 +58,10 @@ internal class FixStartInvasion
         lock (InvtLock)
         {
             // 检查是否已有入侵在进行
-            if (Main.invasionType != 0)
+            if (server.Main.invasionType != 0)
             {
                 plr.SendMessage(Grad($"\n[{PluginName}]\n" +
-                                             $"已有1个入侵事件[c/FF5C57:({GetInvasionName(Main.invasionType)})]进行中！\n" +
+                                             $"已有1个入侵事件[c/FF5C57:({GetInvasionName(server.Main.invasionType)})]进行中！\n" +
                                              $"使用指令[c/FF5C57:结束]入侵:/worldevent invasion"), color);
                 return;
             }
@@ -74,36 +78,36 @@ internal class FixStartInvasion
             {
                 case 1: // 哥布林入侵
                 case 2: // 雪人军团入侵
-                    Main.invasionSize = 80 + 40 * MaxLife200_Player;
+                    server.Main.invasionSize = 80 + 40 * MaxLife200_Player;
                     break;
                 case 3: // 海盗入侵
-                    Main.invasionSize = 120 + 60 * MaxLife200_Player;
+                    server.Main.invasionSize = 120 + 60 * MaxLife200_Player;
                     break;
                 case 4: // 火星人入侵
-                    Main.invasionSize = 160 + 40 * MaxLife200_Player;
+                    server.Main.invasionSize = 160 + 40 * MaxLife200_Player;
                     break;
             }
 
-            Main.invasionSizeStart = Main.invasionSize; // 设置入侵初始规模
-            Main.invasionType = Invtype; // 设置入侵类型
+            server.Main.invasionSizeStart = server.Main.invasionSize; // 设置入侵初始规模
+            server.Main.invasionType = Invtype; // 设置入侵类型
 
             // 设置入侵起始位置
             if (Invtype == 4) // 火星人特殊处理
-                Main.invasionX = Main.spawnTileX - 1;
+                server.Main.invasionX = server.Main.spawnTileX - 1;
             else
-                Main.invasionX = (Main.rand.Next(2) == 0) ? 0 : Main.maxTilesX;
+                server.Main.invasionX = (Main.rand.Next(2) == 0) ? 0 : server.Main.maxTilesX;
 
             // 设置警告状态
-            Main.invasionWarn = (Invtype == 4) ? 2 : 0;
+            server.Main.invasionWarn = (Invtype == 4) ? 2 : 0;
 
             try
             {
                 // 开始入侵
-                Main.StartInvasion(Invtype);
+                server.Main.StartInvasion(Invtype);
 
                 // 发送网络同步
-                NetMessage.SendData(MessageID.WorldData);
-                NetMessage.SendData(MessageID.InvasionProgressReport);
+                server.NetMessage.TrySendData((int)MessageID.WorldData, -1);
+                server.NetMessage.TrySendData((int)MessageID.InvasionProgressReport, -1);
 
                 // 发送全局通知
                 CompatHooks.Broadcast(Grad($"{plr.Name} 召唤了{GetInvasionName(Invtype)}入侵！"), color);
@@ -114,9 +118,9 @@ internal class FixStartInvasion
                 plr.SendMessage("召唤入侵失败，请联系管理员！", Color.Red);
 
                 // 重置入侵状态
-                Main.invasionType = 0;
-                Main.invasionSize = 0;
-                Main.invasionDelay = 0;
+                server.Main.invasionType = 0;
+                server.Main.invasionSize = 0;
+                server.Main.invasionDelay = 0;
             }
         }
     }

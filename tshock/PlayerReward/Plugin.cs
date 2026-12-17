@@ -3,9 +3,22 @@ using Terraria;
 using Terraria.ID;
 using TerrariaApi.Server;
 using TShockAPI;
+#if UTSL
+using WorldMain = PigeonRPG.Shared.WorldMain;
+using WorldServerPlayer = PigeonRPG.Shared.WorldStateCompat;
+#else
+using WorldMain = Terraria.Main;
+using WorldServerPlayer = TShockAPI.TSPlayer;
+#endif
+#if UTSL
+using UnifierTSL.Plugins;
+#endif
 
 namespace PlayerReward;
 
+#if UTSL
+[PluginMetadata("PlayerReward", "2.0.0.0", "LaoSparrow / 流光系统适配", "玩家礼包、赞助礼包与 CustomPlayer 组对接")]
+#endif
 [ApiVersion(2, 1)]
 public sealed class PlayerRewardPlugin : TerrariaPlugin
 {
@@ -25,6 +38,10 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
     public PlayerRewardPlugin(Main game) : base(game)
     {
     }
+
+#if UTSL
+    public PlayerRewardPlugin() : this(null!) { }
+#endif
 
     public override void Initialize()
     {
@@ -143,7 +160,7 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
         var account = AccountName(args.Player);
         var groups = GroupResolver.ForPlayer(args.Player, account);
         var packs = GetPacks(type);
-        var available = RewardCatalog.Filter(packs, groups, Main.hardMode, instance!.catalog!.Config.HardModeReplacesNormal);
+        var available = RewardCatalog.Filter(packs, groups, WorldMain.hardMode, instance!.catalog!.Config.HardModeReplacesNormal);
         if (available.Count == 0)
         {
             Send(args, sponsor ? "当前无可获取的赞助礼包。" : "当前无可获取的玩家礼包。");
@@ -173,7 +190,7 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
         var account = AccountName(args.Player);
         var groups = GroupResolver.ForPlayer(args.Player, account);
         var packs = GetPacks(type);
-        var available = RewardCatalog.Filter(packs, groups, Main.hardMode, instance!.catalog!.Config.HardModeReplacesNormal);
+        var available = RewardCatalog.Filter(packs, groups, WorldMain.hardMode, instance!.catalog!.Config.HardModeReplacesNormal);
         var claimed = instance.store!.GetClaimed(account, type);
         var unclaimed = available.Where(x => !claimed.Contains(x.Name)).ToList();
         if (unclaimed.Count == 0)
@@ -280,7 +297,7 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
         }
 
         var packs = GetPacks(type);
-        var available = RewardCatalog.Filter(packs, groups, Main.hardMode, instance!.catalog!.Config.HardModeReplacesNormal);
+        var available = RewardCatalog.Filter(packs, groups, WorldMain.hardMode, instance!.catalog!.Config.HardModeReplacesNormal);
         var claimed = instance.store!.GetClaimed(playerName, type);
         var lines = new List<string>
         {
@@ -414,7 +431,7 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
 
     private static bool EnsureUser(CommandArgs args)
     {
-        if (args.Player == null || args.Player == TSPlayer.Server)
+        if (args.Player == null || args.Player == WorldServerPlayer.Server)
         {
             return true;
         }
@@ -430,7 +447,7 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
 
     private static bool EnsureAdmin(CommandArgs args)
     {
-        if (args.Player == null || args.Player == TSPlayer.Server || args.Player.HasPermission("playerreward.admin"))
+        if (args.Player == null || args.Player == WorldServerPlayer.Server || args.Player.HasPermission("playerreward.admin"))
         {
             return true;
         }
@@ -477,11 +494,19 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
             }
 
             var item = new Item();
+#if UTSL
+            item.netDefaults(player.GetCurrentServer(), spec.Id);
+#else
             item.netDefaults(spec.Id);
+#endif
             item.stack = spec.Stack;
             item.prefix = (byte)spec.Prefix;
             player.TPlayer.inventory[slot] = item;
+#if UTSL
+            player.GetCurrentServer().NetMessage.SendData(
+#else
             NetMessage.SendData(
+#endif
                 MessageID.SyncEquipment,
                 player.Index,
                 -1,
@@ -516,7 +541,14 @@ public sealed class PlayerRewardPlugin : TerrariaPlugin
                 // RPG 经验 add 是管理员命令。礼包是可信的自动奖励，
                 // 命中 rpg/rpg经验/rpgexp 时用服务器身份执行，避免玩家因缺少
                 // pigeonrpg.runtime.admin 权限导致经验奖励静默失败。
-                var executor = IsRpgCommand(command) ? TSPlayer.Server : player;
+#if UTSL
+                var source = player.GetCurrentServer();
+                var executor = IsRpgCommand(command)
+                    ? new CommandExecutor(source, byte.MaxValue)
+                    : new CommandExecutor(source, (byte)player.Index);
+#else
+                var executor = IsRpgCommand(command) ? WorldServerPlayer.Server : player;
+#endif
                 if (!Commands.HandleCommand(executor, command))
                 {
                     TShock.Log.ConsoleError($"[PlayerReward] 礼包命令执行失败：{command}");

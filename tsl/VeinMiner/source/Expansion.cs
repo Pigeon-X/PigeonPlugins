@@ -1,6 +1,5 @@
-﻿using Terraria;
+using Terraria;
 using TShockAPI;
-
 namespace VeinMiner;
 
 public static class Expansion
@@ -8,19 +7,17 @@ public static class Expansion
     public static int GetBlankSlot(this TSPlayer tsp)
     {
         var num = 0;
-        tsp.TPlayer.inventory.ForEach(s => { if (s.type == 0) { num++; } });
+        for (int i = 0; i < 50; i++) if (tsp.TPlayer.inventory[i].type == 0) num++;
         return num;
     }
 
-    public static bool IsSpaceEnough(this TSPlayer tsp, int id, int stack)
+    public static bool IsSpaceEnough(this TSPlayer tsp, Item item, int stack)
     {
         var available = 0;
-        var item = new Item();
-        item.SetDefaults(id);
-        Item s;
-        for (var i = 0; i < 50; i++)
+        int id = item.type;
+for (var i = 0; i < 50; i++)
         {
-            s = tsp.TPlayer.inventory[i];
+            var s = tsp.TPlayer.inventory[i];
             if (available < stack)
             {
                 if (s.type == id)

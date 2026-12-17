@@ -14,7 +14,7 @@ using UnifierTSL.Servers;
 
 namespace CommandTool;
 
-[PluginMetadata("CommandTool","2.5.1","Pigeon-X","UTSL原生开关/标牌/区域指令工具：点1/点2单格选角、占位1/占位2玩家占位框、区域外扩5格不可破坏；不处理传送/落点；隐藏入口不含ct；配置只手动重载。")]
+[PluginMetadata("CommandTool","2.5.3","Pigeon-X","UTSL原生开关/标牌/区域指令工具：点1/点2单格选角、占位1/占位2玩家占位框、区域外扩5格不可破坏；不处理传送/落点；隐藏入口不含ct；配置只手动重载。")]
 public sealed partial class CommandToolPlugin:BasePlugin
 {
     private const int MovedByCommandSuppressMs = 3000;
@@ -48,7 +48,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         UnifierApi.EventHub.Chat.MessageEvent.Register(OnHidden,HandlerPriority.Highest);
         UnifierApi.EventHub.Game.PostUpdate.Register(OnUpdate,HandlerPriority.Lowest);
         GeneralHooks.ReloadEvent+=OnReload;
-        UnifierApi.Logger.Info("[CommandTool] 2.5.1指令版已加载；点1/点2单格、占位1/占位2玩家占位框，区域及外扩保护，不处理传送/落点。配置："+_handle.FilePath);
+        UnifierApi.Logger.Info("[CommandTool] 2.5.3指令版已加载；点1/点2单格、占位1/占位2玩家占位框，区域及外扩保护，不处理传送/落点。配置："+_handle.FilePath);
     }
     private void Reload()
     {
@@ -158,7 +158,8 @@ public sealed partial class CommandToolPlugin:BasePlugin
         {
             var action=binding.Actions[index];var before=state.Actor.Player.position;
             if(!ToolCommandRunner.MatchesGroup(state.Actor.TS.Group,action.RequireGroup)) {RunAction(state,binding,index+1);return;}
-            var task=_runner.ExecuteAsync(state.Actor.TS,state.Actor.Source,action,()=>Current(state));
+            var task=_runner.ExecuteAsync(state.Actor.TS,state.Actor.Source,action,()=>Current(state),
+                ()=>_running && state.Generation==Volatile.Read(ref _generation) && state.Actor.Connected);
             void Continue(Task<bool> done)
             {
                 if(state.Actor.Connected&&UnifiedServerCoordinator.GetClientCurrentlyServer(state.Actor.Slot)!=state.Actor.Source)

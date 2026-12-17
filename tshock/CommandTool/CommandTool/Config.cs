@@ -9,10 +9,13 @@ namespace CommandTool;
 
 internal class Config
 {
+    [JsonProperty("启用")]
     public bool Enable;
 
+    [JsonProperty("区域表")]
     public RectangleInfo[] Rectangles = Array.Empty<RectangleInfo>();
 
+    [JsonProperty("开关表")]
     public Dictionary<string, SwitchCommandInfo> SwitchCommandList = new ();
 
     public static readonly string ConfigPath = Path.Combine(TShock.SavePath, "CommandTool.json");

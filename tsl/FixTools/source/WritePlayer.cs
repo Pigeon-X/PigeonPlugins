@@ -1,4 +1,6 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
+using LinqToDB;
+using LinqToDB.Data;
 using System.Reflection;
 using System.Security.Cryptography;
 using Terraria;
@@ -6,6 +8,8 @@ using Terraria.ID;
 using Terraria.IO;
 using TShockAPI;
 using TShockAPI.DB;
+using UnifierTSL;
+using UnifierTSL.Servers;
 using static FixTools.FixTools;
 using static FixTools.Utils;
 
@@ -13,6 +17,9 @@ namespace FixTools;
 
 internal class WritePlayer
 {
+
+    /// <summary>兼容寻址：取首个运行中的服务器上下文（与 ProgressControl 模块同源做法）</summary>
+    private static ServerContext? Root => UnifiedServerCoordinator.Servers.FirstOrDefault(s => s != null && s.IsRunning);
     private static string now = string.Empty;  // 当前操作玩家时间
     public static readonly string AutoSaveDir = Path.Combine(MainPath, "自动备份存档"); // 自动备份角色路径
     public static readonly string SqlPath = Path.Combine(TShock.SavePath, "tshock.sqlite"); // 数据库路径
@@ -50,11 +57,12 @@ internal class WritePlayer
         try
         {
             var all = new List<UserAccount>();
-            using (var queryResult = TShock.DB.QueryReader("SELECT * FROM tsCharacter"))
+            using (var queryResult = TShock.DB.ExecuteReader("SELECT * FROM tsCharacter"))
             {
-                while (queryResult.Read())
+                var reader = queryResult.Reader!;
+                while (reader.Read())
                 {
-                    int num = queryResult.Get<int>("Account");
+                    int num = reader.GetInt32(reader.GetOrdinal("Account"));
                     UserAccount? user = TShock.UserAccounts.GetUserAccountByID(num);
                     if (user is not null)
                     {
@@ -68,7 +76,7 @@ internal class WritePlayer
 
             if (all.Count < 1) return;
 
-            string worldName = FormatFileName(Main.worldName);
+            string worldName = FormatFileName(Root?.Main.worldName ?? "");
             string exportDir = $"{Dir}/{worldName + now}";
 
             // 创建导出目录
@@ -169,7 +177,7 @@ internal class WritePlayer
     {
         //对每个导出的文件夹做时间名称后缀
         now = "_" + FormatFileName(DateTime.Now.ToString());
-        string worldName = FormatFileName(Main.worldName);
+        string worldName = FormatFileName(Root?.Main.worldName ?? "");
         string exportDir = $"{Dir}/{worldName + now}";
 
         //只导出一人或搜到的多人
@@ -265,7 +273,7 @@ internal class WritePlayer
 
         //移除不合法的字符
         playerName = FormatFileName(playerName);
-        string worldname = new string(Main.worldName);
+        string worldname = Root?.Main.worldName ?? "";
 
         //移除不合法的字符
         worldname = FormatFileName(worldname);
@@ -278,7 +286,8 @@ internal class WritePlayer
         FileData fileData = data;
         fileData._path = $"{exportDir}/{playerName}.plr";
         data.SetPlayTime(new TimeSpan(0)); // 不设置游玩时间,还得遍历所有玩家消耗服务器性能
-        Main.LocalFavoriteData.ClearEntry(data);
+        if (Root is { } favRoot)
+            favRoot.Main.LocalFavoriteData.ClearEntry(favRoot, data);
 
         try
         {
@@ -300,7 +309,7 @@ internal class WritePlayer
                 {
                     // 原版的保存角色存档方法
                     // 但会根据OTAPI写入最新版本号
-                    Player.InternalSavePlayerFile(data);
+                    Root?.Player.InternalSavePlayerFile(data);
                     return true;
                 }
                 else
@@ -312,7 +321,7 @@ internal class WritePlayer
                     using BinaryWriter binaryWriter = new BinaryWriter(cryptoStream);
                     binaryWriter.Write(GameVersion); // 修正：使用配置的版本号
                     data.Metadata.Write(binaryWriter);
-                    Player.Serialize(data, player, binaryWriter);
+                    Root?.Player.Serialize(data, player, binaryWriter);
                     binaryWriter.Flush();
                     cryptoStream.FlushFinalBlock();
                     stream.Flush();
@@ -341,12 +350,12 @@ internal class WritePlayer
         string worldPath = Path.Combine(typeof(TShock).Assembly.Location, "world");
         if (Directory.Exists(worldPath))
         {
-            string worldName = FormatFileName(Main.worldName);
+            string worldName = FormatFileName(Root?.Main.worldName ?? "");
             string[] worldFiles = Directory.GetFiles(worldPath, $"*.wld");
             foreach (string worldFile in worldFiles)
             {
                 // 只复制第一个，或者使用特定逻辑确定要复制哪个
-                string destFile = Path.Combine(exportDir, $"{Main.worldName}.wld");
+                string destFile = Path.Combine(exportDir, $"{Root?.Main.worldName}.wld");
                 File.Copy(worldFile, destFile, true);
                 break; // 只处理第一个文件
             }

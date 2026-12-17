@@ -87,7 +87,7 @@ internal partial class PControl : TerrariaPlugin
 
     private void thread_autoFun(object? obj)
     {
-        while (!Netplay.Disconnect && !_threadStopRequested)
+        while (!_threadStopRequested)
         {
             try
             {
@@ -209,7 +209,7 @@ internal partial class PControl : TerrariaPlugin
     private Thread? thread_reset;
     private void thread_resetFun(object? obj)
     {
-        while (countdownReset.time >= 0 && !Netplay.Disconnect && countdownReset.enable && !_threadStopRequested)
+        while (countdownReset.time >= 0 && countdownReset.enable && !_threadStopRequested)
         {
             if (countdownReset.time >= 3600 * 5)//5h ~ 无穷，每隔1h发送广播
             {
@@ -271,7 +271,7 @@ internal partial class PControl : TerrariaPlugin
     private Thread? thread_reload;
     private void thread_reloadFun(object? obj)
     {
-        while (countdownRestart.time >= 0 && !Netplay.Disconnect && countdownRestart.enable && !_threadStopRequested)
+        while (countdownRestart.time >= 0 && countdownRestart.enable && !_threadStopRequested)
         {
             if (countdownRestart.time >= 3600 * 5)//大于5小时时
             {
@@ -333,7 +333,7 @@ internal partial class PControl : TerrariaPlugin
     private Thread? thread_com;
     private void thread_comFun(object? obj)
     {
-        while (countdownCom.time >= 0 && !Netplay.Disconnect && countdownCom.enable && !_threadStopRequested)
+        while (countdownCom.time >= 0 && countdownCom.enable && !_threadStopRequested)
         {
             if (countdownCom.time <= 0)
             {
@@ -359,7 +359,7 @@ internal partial class PControl : TerrariaPlugin
     internal static void Disable()
     {
         if (_instance == null) return;
-        _instance.Dispose();
+        _instance.Dispose(true);
         _instance = null;
     }
 
@@ -505,7 +505,7 @@ internal partial class PControl : TerrariaPlugin
         config.ExpectedUsageWorldFileNameForAotuReset = world_name;
         //对预设重置地图名字和这次开服的名字相同警告下
         var world_name_temp = config.ExpectedUsageWorldFileNameForAotuReset.Count > 0 ? config.ExpectedUsageWorldFileNameForAotuReset.First() : "";
-        if (world_name_temp == Main.worldName && (config.OpenAutoReset || countdownReset.enable) && !config.DeleteWorldForReset)
+        if (world_name_temp == Root.Main.worldName && (config.OpenAutoReset || countdownReset.enable) && !config.DeleteWorldForReset)
         {
             e.Player.SendWarningMessage(GetString("警告：你当前在配置文件中提供的第一个用于重置的地图名称和当前地图名称相同，这会导致下次重置直接调用本次地图"));
         }

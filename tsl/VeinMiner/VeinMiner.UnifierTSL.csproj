@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>VeinMiner</AssemblyName>
+    <RootNamespace>VeinMiner</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\Release\</OutputPath>
+    <NoWarn>$(NoWarn);CS0162;CS0219;CS0618;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625;CS8632;CS0168;CS1998</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="source/*.cs" />
+    <Compile Include="../../tshock/VeinMiner/Config.cs;../../tshock/VeinMiner/Exchange.cs;../../tshock/VeinMiner/VMStatus.cs" />
+    <Compile Include="LocalizationCompat.cs" />
+    <Compile Include="GlobalUsings.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnifierTSL"><HintPath>$(UtslReferenceDir)/UnifierTSL.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI"><HintPath>$(UtslReferenceDir)/OTAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI.Runtime"><HintPath>$(UtslReferenceDir)/OTAPI.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(UtslReferenceDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>

@@ -19,15 +19,15 @@ internal static class RuntimeChecks
         var source=World("来源");
         var p=new Player{whoAmI=slot,name="实体探针",active=true,width=20,height=42,gravDir=1,position=new(100*16,100*16)};
         var ts=new ProbePlayer(slot){FinishedHandshake=true,Group=new Group("member")};var socket=new ProbeSocket();
-        var oldTs=TShock.Players[slot];var oldP=UnifiedServerCoordinator.players[slot];var oldSocket=UnifiedServerCoordinator.globalClients[slot].Socket;
-        var oldState=UnifiedServerCoordinator.globalClients[slot].State;var oldRoute=UnifiedServerCoordinator.GetClientCurrentlyServer(slot);
+        var oldTs=TShock.Players[slot];var oldP=UnifiedServerCoordinator.players[slot];
+        var oldClient=UnifiedServerCoordinator.globalClients[slot];var oldRoute=UnifiedServerCoordinator.GetClientCurrentlyServer(slot);
         TShock.Players[slot]=ts;UnifiedServerCoordinator.players[slot]=p;
         source.Main.player[slot]=p;
-        UnifiedServerCoordinator.globalClients[slot].Socket=socket;UnifiedServerCoordinator.globalClients[slot].State=10;
+        UnifiedServerCoordinator.globalClients[slot]=new RemoteClient();UnifiedServerCoordinator.globalClients[slot].Activate(source,socket);UnifiedServerCoordinator.globalClients[slot].State=10;
         SetRoute(slot,source);UnifiedServerCoordinator.AddServer(source);
         try
         {
-            var actor=ToolActor.Capture(source,slot)!;check("捕获真实TS玩家Socket及来源地图",actor is not null&&actor.Connected&&actor.In(source));
+            var actor=ToolActor.Capture(source,slot) ?? throw new InvalidOperationException("捕获玩家失败");check("捕获真实TS玩家Socket及来源地图",actor.Connected&&actor.In(source));
             var pointBox=CommandToolPlugin.PointBox(actor);
             check("点1/点2是纯单格",pointBox==(100,102,100,102));
             var bodyBox=CommandToolPlugin.SelectionBox(actor,null);
@@ -116,7 +116,7 @@ internal static class RuntimeChecks
         finally
         {
             TShock.Players[slot]=oldTs;UnifiedServerCoordinator.players[slot]=oldP;
-            UnifiedServerCoordinator.globalClients[slot].Socket=oldSocket;UnifiedServerCoordinator.globalClients[slot].State=oldState;
+            UnifiedServerCoordinator.globalClients[slot]=oldClient;
             SetRoute(slot,oldRoute);UnifiedServerCoordinator.RemoveServer(source);
         }
     }
@@ -128,7 +128,7 @@ internal static class RuntimeChecks
         typeof(ServerContext).GetProperty("IsRunning")!.SetValue(s,true);return s;
     }
     private static bool ThrowsArgument(Action action){try{action();return false;}catch(ArgumentException){return true;}}
-    private static void Set(object o,string name,object value)=>o.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public)!.SetValue(o,value);
+    private static void Set(object o,string name,object? value)=>o.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public)!.SetValue(o,value);
     private static object? Field(object o,string name)=>o.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public)!.GetValue(o);
     private static void SetRoute(int slot,ServerContext? server)=>typeof(UnifiedServerCoordinator).GetMethod("SetClientCurrentlyServer",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[slot,server]);
     private sealed class ProbePlayer(int index):TSPlayer(index)
@@ -140,12 +140,12 @@ internal static class RuntimeChecks
     private sealed class ProbeSocket:ISocket
     {
         internal bool Connected=true;
-        public void Close()=>Connected=false;public bool IsConnected()=>Connected;public void Connect(RemoteAddress address)=>Connected=true;
-        public void AsyncSend(byte[] data,int offset,int size,SocketSendCallback callback,object state)=>callback(state);
-        public void AsyncSendNoCopy(byte[] data,int offset,int size,SocketSendCallback callback,object? state=null)=>callback(state!);
-        public void AsyncSend(ReadOnlyMemory<byte> data,SocketSendCallback callback,object? state=null)=>callback(state!);
-        public void AsyncReceive(byte[] data,int offset,int size,SocketReceiveCallback callback,object state){}
-        public bool IsDataAvailable()=>false;public RemoteAddress GetRemoteAddress()=>new TcpAddress(System.Net.IPAddress.Loopback,7777);
+        public void Close(UnifiedServerProcess.RootContext root)=>Connected=false;public bool IsConnected(UnifiedServerProcess.RootContext root)=>Connected;public void Connect(UnifiedServerProcess.RootContext root,RemoteAddress address)=>Connected=true;
+        public void AsyncSend(UnifiedServerProcess.RootContext root,byte[] data,int offset,int size,SocketSendCallback callback,object state)=>callback(state);
+        public void AsyncSendNoCopy(UnifiedServerProcess.RootContext root,byte[] data,int offset,int size,SocketSendCallback callback,object? state=null)=>callback(state!);
+        public void AsyncSend(UnifiedServerProcess.RootContext root,ReadOnlyMemory<byte> data,SocketSendCallback callback,object? state=null)=>callback(state!);
+        public void AsyncReceive(UnifiedServerProcess.RootContext root,byte[] data,int offset,int size,SocketReceiveCallback callback,object state){}
+        public bool IsDataAvailable(UnifiedServerProcess.RootContext root)=>false;public RemoteAddress GetRemoteAddress()=>new TcpAddress(System.Net.IPAddress.Loopback,7777);
         public bool StartListening(UnifiedServerProcess.RootContext root,SocketConnectionAccepted callback)=>false;public void StopListening(){}
     }
 }

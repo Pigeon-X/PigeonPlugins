@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Terraria.ID;
 using TShockAPI;
 using TShockAPI.Hooks;
@@ -28,13 +28,13 @@ public class Config
             VeinMiner.Config = JsonConvert.DeserializeObject<Config>(File.ReadAllText(Path.Combine(TShock.SavePath, "VeinMiner.json")))!;
             if (args != null)
             {
-                TShock.Log.ConsoleInfo(GetString("<VeinMiner> 配置已重新加载。"));
+                TShock.Log.Info(GetString("<VeinMiner> 配置已重新加载。"));
             }
         }
         catch (Exception ex)
         {
             TShock.Log.Error(ex.Message);
-            TShock.Log.ConsoleError(GetString("<VeinMiner> 读取配置文件失败。"));
+            TShock.Log.Error(GetString("<VeinMiner> 读取配置文件失败。"));
         }
     }
 

@@ -5,16 +5,22 @@ using TShockAPI;
 using static FixTools.FixTools;
 using static FixTools.PlayerState;
 using static FixTools.Utils;
+using UnifierTSL;
+using UnifierTSL.Servers;
 
 namespace FixTools;
 
 internal class DropBossBags
 {
+
+    /// <summary>兼容寻址：取首个运行中的服务器上下文</summary>
+    private static ServerContext Root => UnifiedServerCoordinator.Servers.FirstOrDefault(s => s != null && s.IsRunning)!;
+
     #region 宝藏袋掉落事件
     public static void OnDropBossBag(DropBossBagEventArgs args)
     {
         if (!Config.TpBagEnabled) return;
-        var npc = Main.npc[args.NpcArrayIndex];
+        var npc = Root.Main.npc[args.NpcArrayIndex];
 
         // 计算宝藏袋位置（Boss死亡位置）
         Vector2 bagPos = new Vector2(args.Position.X, args.Position.Y);

@@ -6,7 +6,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.Xna.Framework;
-using PlaceholderAPI;
 using Terraria;
 using TerrariaApi.Server;
 using TShockAPI;
@@ -149,7 +148,7 @@ public class CommandTool : TerrariaPlugin
                             {
                                 try
                                 {
-                                    Commands.HandleCommand(tSPlayer, global::PlaceholderAPI.PlaceholderAPI.Instance.placeholderManager.GetText(command.ReplaceTags(tSPlayer), tSPlayer));
+                                    Commands.HandleCommand(tSPlayer, PlaceholderBridge.GetText(command.ReplaceTags(tSPlayer), tSPlayer));
                                 }
                                 catch
                                 {
@@ -168,7 +167,7 @@ public class CommandTool : TerrariaPlugin
                         {
                             try
                             {
-                                Commands.HandleCommand(tSPlayer, global::PlaceholderAPI.PlaceholderAPI.Instance.placeholderManager.GetText(command2.ReplaceTags(tSPlayer), tSPlayer));
+                                Commands.HandleCommand(tSPlayer, PlaceholderBridge.GetText(command2.ReplaceTags(tSPlayer), tSPlayer));
                             }
                             catch
                             {

@@ -12,12 +12,13 @@ internal class FixPlaceObject
     //（放置BUG流程为：4个金属锭、1个金箱、挖掉底下2个金属锭、底部放工作台、挖掉金箱、放置天塔柱）
     public static void FixPlace(GetDataHandlers.PlaceObjectEventArgs e)
     {
+        var server = e.Player.GetCurrentServer();
         // 检查下方一格
         int checkY = e.Y + 1;
-        if (checkY < Main.maxTilesY && Main.tile[e.X, checkY].active())
+        if (checkY < server.Main.maxTilesY && server.Main.tile[e.X, checkY].active())
         {
             // 获取下方的图格对象
-            var tile = Main.tile[e.X, checkY];
+            var tile = server.Main.tile[e.X, checkY];
 
             // 如果下方是金属锭或传送机
             if (tile.type == TileID.MetalBars || tile.type == TileID.Teleporter)
@@ -32,23 +33,24 @@ internal class FixPlaceObject
     #region 清理BUG图格（天塔柱+下面有2个锭）
     private static void ClearBugTiles(TSPlayer plr, int topX, int topY, int botX, int botY)
     {
+        var server = plr.GetCurrentServer();
         // 清理天塔柱
-        Main.tile[topX, topY].ClearEverything();
+        server.Main.tile[topX, topY].ClearEverything();
 
         // 清理金属锭
-        Main.tile[botX, botY].ClearEverything();
-        Main.tile[botX - 1, botY].ClearEverything();
+        server.Main.tile[botX, botY].ClearEverything();
+        server.Main.tile[botX - 1, botY].ClearEverything();
 
         // 发送更新给所有玩家
         CompatHooks.AllTargets.SendTileSquareCentered(topX, topY, 2);
 
         for (int i = 0; i < TShock.Players.Length; i++)
         {
-            for (int j = 0; j < Main.maxSectionsX; j++)
+            for (int j = 0; j < server.Main.maxSectionsX; j++)
             {
-                for (int k = 0; k < Main.maxSectionsY; k++)
+                for (int k = 0; k < server.Main.maxSectionsY; k++)
                 {
-                    Netplay.Clients[i].TileSections[j, k] = false;
+                    server.Netplay.Clients[i].TileSections[j, k] = false;
                 }
             }
         }

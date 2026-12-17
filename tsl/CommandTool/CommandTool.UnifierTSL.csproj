@@ -7,23 +7,23 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Historical verification folders include obsolete OTAPI binaries. Only use explicit references. -->
+    <EnableDefaultItems>false</EnableDefaultItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <Version>2.5.1</Version>
+    <Version>2.5.3</Version>
     <OutputPath>out\</OutputPath>
-    <UtBase Condition="'$(UtBase)' == ''">$(MSBuildProjectDirectory)\..\..\..\..\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64</UtBase>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="native\*.cs" />
     <InternalsVisibleTo Include="CommandTool.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="TShockAPI"><HintPath>$(UtBase)\plugins\TShockAPI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnifierTSL"><HintPath>$(UtBase)\lib\UnifierTSL.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="OTAPI"><HintPath>$(UtBase)\lib\OTAPI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="OTAPI.Runtime"><HintPath>$(UtBase)\lib\OTAPI.Runtime.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Newtonsoft.Json"><HintPath>$(UtBase)\lib\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(UtBase)\lib\MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="MonoMod.Utils"><HintPath>$(UtBase)\lib\MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnifierTSL"><HintPath>$(UtslReferenceDir)/UnifierTSL.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI"><HintPath>$(UtslReferenceDir)/OTAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI.Runtime"><HintPath>$(UtslReferenceDir)/OTAPI.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(UtslReferenceDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(UtslReferenceDir)/MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoMod.Utils"><HintPath>$(UtslReferenceDir)/MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>

@@ -7,6 +7,7 @@ using Terraria.Localization;
 using TShockAPI;
 using TShockAPI.Commanding;
 using UnifierTSL.Commanding;
+using UnifierTSL.Commanding.Composition;
 using UnifierTSL.Commanding.Endpoints;
 using UnifierTSL.Servers;
 
@@ -95,13 +96,13 @@ internal sealed class ToolCommandRunner
         type.GetMethod(nameof(TSPlayer.HasPermission), BindingFlags.Instance | BindingFlags.Public,
             null, [typeof(string)], null) ?? throw new MissingMethodException(type.FullName, "HasPermission(string)");
 
-    public async Task<bool> ExecuteAsync(TSPlayer player, ServerContext server, ToolAction action, Func<bool> isCurrent)
+    public async Task<bool> ExecuteAsync(TSPlayer player, ServerContext server, ToolAction action, Func<bool> isCurrent, Func<bool>? sameSession = null)
     {
         if (!_bound || player is null || server is null || action is null || isCurrent is null) return false;
         if (!ToolText.TryParse(action.Command, out var root, out var parameters) || ToolText.IsManagement(root)) return false;
         if (!isCurrent() || !ReferenceEquals(player.GetCurrentServer(), server)) return false;
         var scope = new PermissionScope(this, player, player.TPlayer, server, action.AsAdmin,
-            action.GrantPermission?.Trim() ?? "", isCurrent);
+            action.GrantPermission?.Trim() ?? "", isCurrent, sameSession);
         if (!scope.IsCurrent()) return false;
         // 先词法拆分，再替换参数中的名字，最后逐 token 转义；名字不能注入额外参数/指令。
         parameters = parameters.Select(p => p.Replace("$name", player.Name, StringComparison.Ordinal)
@@ -109,7 +110,8 @@ internal sealed class ToolCommandRunner
         // 限定用户组包括父组链，仍使用真实组，不因为 AsAdmin 而绕过。
         if (!MatchesGroup(player.Group, action.RequireGroup)) return false;
         var previous = Permission.Value;
-        using var silence = SuppressChat();
+        using var silence = new ChatScope(Chat.Value, action.ReplyToPlayer ? scope : null);
+        Chat.Value = silence;
         Permission.Value = scope;
         _active.TryAdd(scope, 0);
         try
@@ -135,9 +137,12 @@ internal sealed class ToolCommandRunner
                 RawInput = Commands.Specifier + root + (parameters.Count == 0 ? "" : " " + string.Join(" ", parameters.Select(ToolText.Quote))),
                 CommandPrefixes = new[] { Commands.Specifier, Commands.SilentSpecifier }
             };
-            // 不调用 OutcomeWriter/AuditDispatch；仍用 scoped ChatHelper hooks 拦截指令内部直接发送与广播。
+            // 自动动作默认静默。需要反馈时仅向当前玩家输出，广播继续拦截。
             // 不在世界线程同步等待；ExecutionContext 会把本次两个 scope 传入异步 continuation。
             var result = await CommandDispatchCoordinator.DispatchAsync(request).ConfigureAwait(false);
+            if (action.ReplyToPlayer && result.Matched && result.Handled &&
+                result.Outcome is { } outcome && scope.IsCurrent())
+                CommandSystem.GetOutcomeWriter<CommandExecutor>().Write(executor, outcome);
             return result.Matched && result.Handled;
         }
         catch (Exception ex)
@@ -163,9 +168,18 @@ internal sealed class ToolCommandRunner
 
     private static bool IsChatSuppressed() => Chat.Value is not null;
 
-    private sealed class ChatScope(ChatScope? previous) : IDisposable
+    private static bool AllowDirect(int recipient)
+    {
+        for (var chat = Chat.Value; chat != null; chat = chat.Previous)
+            if (!chat.Allows(recipient)) return false;
+        return true;
+    }
+
+    private sealed class ChatScope(ChatScope? previous, PermissionScope? reply = null) : IDisposable
     {
         internal readonly ChatScope? Previous = previous;
+        internal bool Allows(int recipient) =>
+            reply != null && recipient == reply.Player.Index && reply.IsCurrent();
         public void Dispose()
         {
             // 只还原当前调用链；已继承 ExecutionContext 的延迟输出仍属于该自动指令而保持静默。
@@ -184,8 +198,21 @@ internal sealed class ToolCommandRunner
     }
 
     private sealed class PermissionScope(ToolCommandRunner owner, TSPlayer player, Terraria.Player nativePlayer, ServerContext server,
-        bool admin, string grant, Func<bool> current)
+        bool admin, string grant, Func<bool> current, Func<bool>? sameSession)
     {
+        private readonly int sourceThread = Environment.CurrentManagedThreadId;
+        // UTSL publishes the destination before running synchronous greet hooks.
+        // Only those reads can follow the same client. Grants and replies keep the source guard.
+        internal bool InDestination()
+        {
+            if (!Active || !owner._bound || sameSession is null || sourceThread != Environment.CurrentManagedThreadId
+                || player.Index < 0 || player.Index >= TShock.Players.Length
+                || !ReferenceEquals(TShock.Players[player.Index], player)) return false;
+            var to = UnifierTSL.UnifiedServerCoordinator.GetClientCurrentlyServer(player.Index);
+            return to is not null && !ReferenceEquals(to,server)
+                && ReferenceEquals(to.Main.player[player.Index],nativePlayer) && sameSession();
+        }
+
         internal volatile bool Active = true;
         internal TSPlayer Player => player;
         internal Terraria.Player NativePlayer => nativePlayer;
@@ -220,14 +247,14 @@ internal sealed class ToolCommandRunner
     private static bool CheckPlayerPermission(PlayerPermissionOrig orig, TSPlayer self, string permission)
     {
         var scope = Permission.Value;
-        if (scope is null || !ReferenceEquals(scope.Player, self)) return orig(self, permission);
+        if (scope is null || !ReferenceEquals(scope.Player, self) || scope.InDestination()) return orig(self, permission);
         scope.EnsureCurrent(); // 失效后不能 fallback orig 去读取复用 slot 的新玩家。
         return scope.Allows(permission) || orig(self, permission);
     }
     private static bool CheckExecutorPermission(ExecutorPermissionOrig orig, ref CommandExecutor self, string permission)
     {
         var scope = Permission.Value;
-        if (scope is null || !scope.Matches(in self)) return orig(ref self, permission);
+        if (scope is null || !scope.Matches(in self) || scope.InDestination()) return orig(ref self, permission);
         scope.EnsureCurrent();
         return scope.Allows(permission) || orig(ref self, permission);
     }
@@ -235,31 +262,31 @@ internal sealed class ToolCommandRunner
     private static TSPlayer GetExecutorPlayer(ExecutorPlayerOrig orig, ref CommandExecutor self)
     {
         var scope = Permission.Value;
-        if (scope is null || !scope.Matches(in self)) return orig(ref self);
+        if (scope is null || !scope.Matches(in self) || scope.InDestination()) return orig(ref self);
         scope.EnsureCurrent();
         return scope.Player;
     }
     private static Terraria.Player GetNativePlayer(NativePlayerOrig orig, TSPlayer self)
     {
         var scope = Permission.Value;
-        if (scope is null || !ReferenceEquals(scope.Player, self)) return orig(self);
+        if (scope is null || !ReferenceEquals(scope.Player, self) || scope.InDestination()) return orig(self);
         scope.EnsureCurrent();
         return scope.NativePlayer;
     }
     private static ServerContext GetCurrentServer(CurrentServerOrig orig, TSPlayer self)
     {
         var scope = Permission.Value;
-        if (scope is null || !ReferenceEquals(scope.Player, self)) return orig(self);
+        if (scope is null || !ReferenceEquals(scope.Player, self) || scope.InDestination()) return orig(self);
         scope.EnsureCurrent();
         return scope.Server;
     }
 
     private static void SendToClient(On.Terraria.Chat.ChatHelperSystemContext.orig_SendChatMessageToClient orig,
         ChatHelperSystemContext self, NetworkText text, Color color, int playerId)
-    { if (!IsChatSuppressed()) orig(self, text, color, playerId); }
+    { if (AllowDirect(playerId)) orig(self, text, color, playerId); }
     private static void SendToClientAs(On.Terraria.Chat.ChatHelperSystemContext.orig_SendChatMessageToClientAs orig,
         ChatHelperSystemContext self, byte author, NetworkText text, Color color, int playerId)
-    { if (!IsChatSuppressed()) orig(self, author, text, color, playerId); }
+    { if (AllowDirect(playerId)) orig(self, author, text, color, playerId); }
     private static void Broadcast(On.Terraria.Chat.ChatHelperSystemContext.orig_BroadcastChatMessage orig,
         ChatHelperSystemContext self, NetworkText text, Color color, int excludedPlayer)
     { if (!IsChatSuppressed()) orig(self, text, color, excludedPlayer); }

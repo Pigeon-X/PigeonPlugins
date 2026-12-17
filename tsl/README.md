@@ -1,51 +1,22 @@
-# UTSL 插件开发目录
+# UTSL 插件
 
-本目录存放 PigeonPlugins 的 UnifierTSL 变体源码。插件按独立 `.csproj`
-维护，不直接复用 `tshock/` 下的 TShock 二进制。
-
-## 当前纳入开发的插件
-
-| 插件 | 源码 | 版本 |
-|---|---|---|
-| PeaceMode | `tsl/PeaceMode/` | 1.0.1 |
-| SignCommand | `tsl/SignCommand/` | 1.2.6（已合并到 CommandTool，停止生产部署） |
-| BoundaryTransfer | `tsl/BoundaryTransfer/` | 1.4.1 |
-| CommandTool | `tsl/CommandTool/` | 2.5.1 |
-
-以上源码已与 `_发布/` 中的对应源码包逐文件哈希比对一致。
-
-当前本地 Release 构建结果：
-
-- PeaceMode.dll：`CF77AE600C51B3DF3DBB98ED1A9991B9F903E1C05231B696D7E96CA5B7E6B2F6`（37,888 B）
-- SignCommand.dll：`1822558262137D5593A81624FA588086A10A8DE10B1896FAAFA1FCC903C4B490`（45,568 B）
-- BoundaryTransfer.dll：`24EE32B01BD3292BD955A877E631EA4D5BD754E4089DE41C97060A7D1F798C6F`（73,728 B）
-- CommandTool.dll：`4DC8C65897CAD5E1EAB9710B1D8775B2B0D1B8ECE76852767E17715C18B11B5A`（94,208 B）
-
-## 构建
-
-默认 `UtBase` 指向本机已有的 UTSL 发行目录；如不存在，用 `UtBase` 覆盖：
+使用 .NET 10 SDK 构建 net9.0，依赖 Terraria 1.4.6.2 对应的 UTSL 运行目录。目录中需要 `lib` 和 `plugins/TShockAPI`。通过 `UtslRuntimeDir` 或环境变量 `UTSL_RUNTIME_DIR` 选择目录。
 
 ```powershell
-dotnet build .\tsl\PeaceMode\PeaceMode.UnifierTSL.csproj -c Release `
-  -p:UtBase="E:\path\to\utsl-win-x64"
-
-dotnet build .\tsl\SignCommand\SignCommand.UnifierTSL.csproj -c Release `
-  -p:UtBase="E:\path\to\utsl-win-x64"
-
-dotnet build .\tsl\BoundaryTransfer\BoundaryTransfer.UnifierTSL.csproj -c Release `
-  -p:UtBase="E:\path\to\utsl-win-x64"
-
-dotnet build .\tsl\CommandTool\CommandTool.UnifierTSL.csproj -c Release `
-  -p:UtBase="E:\path\to\utsl-win-x64" -p:NuGetAudit=false
+dotnet build tsl/EdgeStitch/EdgeStitch.csproj -c Release "-p:UtslRuntimeDir=$env:UTSL_RUNTIME_DIR"
+dotnet run --project tsl/EdgeStitch/tests/EdgeStitch.Checks.csproj -c Release
+dotnet build tsl/LazyAPI/LazyAPI.UnifierTSL.csproj -c Release "-p:UtslRuntimeDir=$env:UTSL_RUNTIME_DIR"
 ```
 
-## 运行时文件
+## 依赖与冲突
 
-- PeaceMode 配置模板：`tsl/PeaceMode/config/PeaceMode.json`
-- SignCommand 配置模板：`tsl/SignCommand/config/SignCommand.json`
-- BoundaryTransfer 生产配置：`tsl/BoundaryTransfer/config/BoundaryTransfer.json`
-- BoundaryTransfer 配置模板：`tsl/BoundaryTransfer/配置模板/BoundaryTransfer.json`
-- CommandTool 生产配置：`tsl/CommandTool/config/CommandTool.v2.json`
-- CommandTool 配置示例：`tsl/CommandTool/examples/CommandTool.v2.json`
+- [EdgeStitch](EdgeStitch/) 接管相邻世界边缘换图，旧 BoundaryTransfer 已退出。跨服务器传送由维度处理。
+- [CommandTool](CommandTool/) 处理标牌、开关和区域。旧 SignCommand 已合并。
+- [LazyAPI](LazyAPI/README.md) 提供占位符及公共 API。ProgressBag 按进度发放，PlayerReward 按有效赞助组发放，均需配套 LazyAPI。
+- [FixTools](FixTools/) 负责生存进度和游戏规则。账号、白名单与 Bot 查询见 [PGameAPI](https://github.com/Pigeon-X/PGameAPI)。
+- [Pigeon.CustomPlayer.DimensionLevel](Pigeon.CustomPlayer.DimensionLevel/) 构建时读取运行目录的 `plugins/StatusTextManager.dll`。维度子服与状态栏源码在 [PigeonDimension](https://github.com/Pigeon-X/PGameAPI/tree/main/src/PigeonDimension)。
+- [VeinMiner](VeinMiner/) 使用当前世界的 UTSL 事件与 TShock 建造权限。与 TShock 版共用配置、奖励规则和玩家开关模型。
 
-生产部署仍按 0 人窗、备份、任务正门重启流程执行；本目录只做源码开发与构建。
+## 验证
+
+在 EdgeStitch、CommandTool、LazyAPI、PlayerReward、SeamWorldGen 各自的 `tests` 目录执行对应测试项目。游戏服务端完整依赖由本地运行目录提供。插件目录是可选源码集合，具体启用项由管理器按服选择。

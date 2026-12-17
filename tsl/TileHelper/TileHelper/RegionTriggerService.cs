@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using TShockAPI;
+
+namespace TileHelper;
+
+public class RegionTriggerService
+{
+	private enum RectState
+	{
+		Unset,
+		Doing,
+		Completed
+	}
+
+	private sealed class AbsRect
+	{
+		public string WorldKey;
+
+		public int XMin;
+
+		public int XMax;
+
+		public int YMin;
+
+		public int YMax;
+
+		public RegionTriggerConfig Cfg;
+
+		public bool Contains(int x, int y)
+		{
+			if (x >= XMin && x <= XMax && y >= YMin)
+			{
+				return y <= YMax;
+			}
+			return false;
+		}
+	}
+
+	private readonly Config _cfg;
+
+	private readonly OffsetManager _offset;
+
+	private readonly CooldownTracker _cd;
+
+	private readonly List<AbsRect> _rects = new List<AbsRect>();
+
+	private readonly int[] _playerRect = new int[256];
+
+	private readonly RectState[] _playerState = new RectState[256];
+
+	private readonly DateTime[] _enterTime = new DateTime[256];
+
+	public RegionTriggerService(Config cfg, OffsetManager offset, CooldownTracker cd)
+	{
+		_cfg = cfg;
+		_offset = offset;
+		_cd = cd;
+		ResetAllPlayers();
+	}
+
+	private void ResetAllPlayers()
+	{
+		for (int i = 0; i < 256; i++)
+		{
+			_playerRect[i] = -1;
+			_playerState[i] = RectState.Unset;
+			_enterTime[i] = DateTime.MinValue;
+		}
+	}
+
+	public void OnJoin(int who)
+	{
+		if (who >= 0 && who < 256)
+		{
+			_playerRect[who] = -1;
+			_playerState[who] = RectState.Unset;
+			_enterTime[who] = DateTime.MinValue;
+		}
+	}
+
+	public void OnLeave(int who, string playerName)
+	{
+		if (who >= 0 && who < 256)
+		{
+			OnJoin(who);
+		}
+		_cd.ClearPlayer("region:" + playerName + ":");
+	}
+
+	public void RebuildAbsoluteRects()
+	{
+		_rects.Clear();
+		foreach (ServerContext world in TileWorlds.RunningWorlds())
+		{
+			AutoBuildConfig? rule = TileWorlds.RuleFor(_cfg, world);
+			if (rule == null)
+			{
+				continue;
+			}
+			_offset.EnsureOrigin(world, rule);
+			foreach (RegionTriggerConfig regionTrigger in _cfg.RegionTriggers)
+			{
+				_rects.Add(new AbsRect
+				{
+					WorldKey = TileWorlds.Key(world),
+					XMin = _offset.ResolveX(world, regionTrigger.XMin),
+					XMax = _offset.ResolveX(world, regionTrigger.XMax),
+					YMin = _offset.ResolveY(world, regionTrigger.YMin),
+					YMax = _offset.ResolveY(world, regionTrigger.YMax),
+					Cfg = regionTrigger
+				});
+			}
+		}
+	}
+
+	public void HandlePlayerUpdate(TSPlayer player, ServerContext world)
+	{
+		if (!_cfg.Enable || player == null || !player.Active || world == null)
+		{
+			return;
+		}
+		int index = player.Index;
+		if (index < 0 || index >= 256)
+		{
+			return;
+		}
+		int tileX = player.TileX;
+		int tileY = player.TileY;
+		int num = _playerRect[index];
+		bool flag = num >= 0 && num < _rects.Count &&
+			string.Equals(_rects[num].WorldKey, TileWorlds.Key(world), StringComparison.OrdinalIgnoreCase) &&
+			_rects[num].Contains(tileX, tileY);
+		switch (_playerState[index])
+		{
+		case RectState.Completed:
+			if (!flag)
+			{
+				_playerRect[index] = -1;
+				_playerState[index] = RectState.Unset;
+			}
+			return;
+		case RectState.Doing:
+			if (!flag)
+			{
+				_playerRect[index] = -1;
+				_playerState[index] = RectState.Unset;
+			}
+			else if (!((DateTime.Now - _enterTime[index]).TotalSeconds < (double)_rects[num].Cfg.WaitSeconds))
+			{
+				RunEnterCommands(player, _rects[num]);
+				_playerState[index] = RectState.Completed;
+			}
+			return;
+		}
+		for (int i = 0; i < _rects.Count; i++)
+		{
+			if (string.Equals(_rects[i].WorldKey, TileWorlds.Key(world), StringComparison.OrdinalIgnoreCase) &&
+				_rects[i].Contains(tileX, tileY))
+			{
+				_playerRect[index] = i;
+				_playerState[index] = RectState.Doing;
+				_enterTime[index] = DateTime.Now;
+				string key = CdKey(player.Name, _rects[i].Cfg.Name);
+				if (_cd.IsCooling(key, _rects[i].Cfg.CooldownSeconds))
+				{
+					_playerState[index] = RectState.Completed;
+				}
+				break;
+			}
+		}
+	}
+
+	private static string CdKey(string playerName, string regionName)
+	{
+		return "region:" + playerName + ":" + regionName;
+	}
+
+	private void RunEnterCommands(TSPlayer player, AbsRect rect)
+	{
+		string key = CdKey(player.Name, rect.Cfg.Name);
+		if (_cd.IsCooling(key, rect.Cfg.CooldownSeconds))
+		{
+			return;
+		}
+		foreach (StandCommand enterCommand in rect.Cfg.EnterCommands)
+		{
+			if (string.IsNullOrWhiteSpace(enterCommand.Text) || (!string.IsNullOrEmpty(enterCommand.Group) && !GroupMatches(player.Group, enterCommand.Group)))
+			{
+				continue;
+			}
+			bool flag = false;
+			if (!string.IsNullOrEmpty(enterCommand.Permission) && !player.HasPermission(enterCommand.Permission))
+			{
+				player.Group.AddPermission(enterCommand.Permission);
+				flag = true;
+			}
+			try
+			{
+				CommandRunner.Run(player, enterCommand.Text);
+			}
+			catch (Exception ex)
+			{
+				TShock.Log.ConsoleError("[TileHelper] 区域指令执行失败: " + enterCommand.Text + " -> " + ex.Message);
+			}
+			finally
+			{
+				if (flag)
+				{
+					player.Group.RemovePermission(enterCommand.Permission);
+				}
+			}
+		}
+		_cd.Touch(key);
+	}
+
+	private static bool GroupMatches(Group g, string name)
+	{
+		int num = 0;
+		while (g != null && num++ < 32)
+		{
+			if (g.Name == name)
+			{
+				return true;
+			}
+			g = g.Parent;
+		}
+		return false;
+	}
+}

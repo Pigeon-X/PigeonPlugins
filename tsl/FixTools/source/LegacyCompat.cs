@@ -40,6 +40,7 @@ public sealed class GreetPlayerEventArgs : EventArgs { public int Who { get; set
 public sealed class CompatMessageBuffer
 {
     public byte[] readBuffer = Array.Empty<byte>();
+    public BinaryReader reader;
     public int whoAmI;
 }
 
@@ -135,6 +136,7 @@ public static class ServerApi
         var data = new CompatMessageBuffer
         {
             readBuffer = raw.ToArray(),
+        reader = new BinaryReader(new MemoryStream(raw.ToArray())),
             whoAmI = evt.Who
         };
         var legacy = new GetDataEventArgs

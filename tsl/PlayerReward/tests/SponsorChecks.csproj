@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DbLib Condition="Exists('$(UtslRuntimeDir)/plugins/TShockAPI/lib/Microsoft.Data.Sqlite.dll')">$(UtslRuntimeDir)/plugins/TShockAPI/lib</DbLib>
+    <DbLib Condition="'$(DbLib)'==''">$(UtslRuntimeDir)/lib</DbLib>
+    <TsDir Condition="Exists('$(UtslRuntimeDir)/plugins/TShockAPI/TShockAPI.dll')">$(UtslRuntimeDir)/plugins/TShockAPI</TsDir>
+    <TsDir Condition="'$(TsDir)'==''">$(UtslRuntimeDir)/plugins</TsDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../tshock/PlayerReward/Config.cs" Link="Config.cs"/>
+    <Compile Include="../source/SponsorStore.cs" Link="SponsorStore.cs"/>
+    <Compile Include="../../CommandTool/tests/Fixtures.cs" Link="Fixtures.cs"/>
+    <Reference Include="TShockAPI" HintPath="$(TsDir)/TShockAPI.dll"/>
+    <Reference Include="UnifierTSL;OTAPI;OTAPI.Runtime;MonoMod.RuntimeDetour"><HintPath>$(UtslRuntimeDir)/lib/%(Identity).dll</HintPath></Reference>
+    <Reference Include="Microsoft.Data.Sqlite;SQLitePCLRaw.core;SQLitePCLRaw.batteries_v2;SQLitePCLRaw.provider.e_sqlite3"><HintPath>$(DbLib)/%(Identity).dll</HintPath></Reference>
+    <Content Include="$(UtslRuntimeDir)/lib/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(DbLib)/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="'$(DbLib)'!='$(UtslRuntimeDir)/lib'"/>
+    <Content Include="$(UtslRuntimeDir)/runtimes/win-x64/native/e_sqlite3.dll" Link="e_sqlite3.dll" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../config/PlayerReward.json" Link="PlayerReward.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../../../tshock/PlayerReward/PlayerReward.json" Link="original.json" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

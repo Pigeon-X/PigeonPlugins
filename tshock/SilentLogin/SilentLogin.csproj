@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>SilentLogin.TShock</AssemblyName>
+    <RootNamespace>Pigeon.SilentLogin</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+    <DebugType>embedded</DebugType>
+    <Version>1.0.0</Version>
+    <RuntimeRefs Condition="'$(RuntimeRefs)' == ''">$(TSHOCK_REFS)</RuntimeRefs>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="TShockAPI"><HintPath>$(RuntimeRefs)/TShockAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TerrariaServer"><HintPath>$(RuntimeRefs)/TerrariaServer.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI"><HintPath>$(RuntimeRefs)/OTAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(RuntimeRefs)/MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoMod.Utils"><HintPath>$(RuntimeRefs)/MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Mono.Cecil"><HintPath>$(RuntimeRefs)/Mono.Cecil.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

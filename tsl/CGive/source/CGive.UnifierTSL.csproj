@@ -13,17 +13,17 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="CGive.cs" />
-    <Compile Include="Data.cs" />
-    <Compile Include="Given.cs" />
-    <Compile Include="Warehouse.cs" />
+    <Compile Include="../../../tshock/CGive/Data.cs" Link="Data.cs" />
+    <Compile Include="../../../tshock/CGive/Given.cs" Link="Given.cs" />
+    <Compile Include="../../../tshock/CGive/Warehouse.cs" Link="Warehouse.cs" />
     <Compile Include="CGivePlugin.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="TShockAPI"><HintPath>C:\Users\59934\Saved Games\流光核心源码\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64\plugins\TShockAPI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnifierTSL"><HintPath>C:\Users\59934\Saved Games\流光核心源码\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64\lib\UnifierTSL.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="OTAPI"><HintPath>C:\Users\59934\Saved Games\流光核心源码\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64\lib\OTAPI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="OTAPI.Runtime"><HintPath>C:\Users\59934\Saved Games\流光核心源码\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64\lib\OTAPI.Runtime.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Newtonsoft.Json"><HintPath>C:\Users\59934\Saved Games\流光核心源码\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64\lib\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Microsoft.Data.Sqlite"><HintPath>C:\Users\59934\Saved Games\流光核心源码\_参考资料\官方源码\UnifierTSL更新\已完成\0.3.1-tshock6.1-cn\utsl-win-x64\lib\Microsoft.Data.Sqlite.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnifierTSL"><HintPath>$(UtslReferenceDir)/UnifierTSL.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI"><HintPath>$(UtslReferenceDir)/OTAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OTAPI.Runtime"><HintPath>$(UtslReferenceDir)/OTAPI.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(UtslReferenceDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.Data.Sqlite"><HintPath>$(UtslReferenceDir)/Microsoft.Data.Sqlite.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>

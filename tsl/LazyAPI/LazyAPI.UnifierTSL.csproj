@@ -9,4 +9,14 @@
     <Compile Include="source/**/*.cs" Exclude="source/obj/**;source/bin/**" />
     <EmbeddedResource Include="../../tshock/LazyAPI/i18n/zh-CN.po" LogicalName="i18n.zh-CN.po" WithCulture="false" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../tshock/LazyAPI/Attributes/CommonAttribute.cs" Link="source/Attributes/CommonAttribute.cs" />
+    <Compile Include="../../tshock/LazyAPI/Attributes/LocalizedPropertyNameAttribute.cs" Link="source/Attributes/LocalizedPropertyNameAttribute.cs" />
+    <Compile Include="../../tshock/LazyAPI/Attributes/ProgramAttribute.cs" Link="source/Attributes/ProgramAttribute.cs" />
+    <Compile Include="../../tshock/LazyAPI/ConfigFiles/CultureContractResolver.cs" Link="source/ConfigFiles/CultureContractResolver.cs" />
+    <Compile Include="../../tshock/LazyAPI/ConfigFiles/CultureType.cs" Link="source/ConfigFiles/CultureType.cs" />
+    <Compile Include="../../tshock/LazyAPI/Database/DisposableQuery.cs" Link="source/Database/DisposableQuery.cs" />
+    <Compile Include="../../tshock/LazyAPI/Extensions/EnumExtension.cs" Link="source/Extensions/EnumExtension.cs" />
+    <Compile Include="../../tshock/LazyAPI/Utility/CircularQueue.cs" Link="source/Utility/CircularQueue.cs" />
+  </ItemGroup>
 </Project>

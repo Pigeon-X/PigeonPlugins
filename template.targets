@@ -26,9 +26,19 @@
 
     <ItemGroup>
         <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-6qmf-mmc7-6c2p"/>
-        <PackageReference Include="TShock" Version="6.1.0">
+        <PackageReference Include="TShock" Version="6.1.0" Condition="'$(TShockRoot)' == ''">
             <IncludeAssets>compile</IncludeAssets>
         </PackageReference>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(TShockRoot)' != ''">
+        <Reference Include="TShockAPI" HintPath="$(TShockRoot)/ServerPlugins/TShockAPI.dll" Private="false" />
+        <Reference Include="TerrariaServer;OTAPI;OTAPI.Runtime;ModFramework;HttpServer">
+            <HintPath>$(TShockRoot)/bin/%(Identity).dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <PackageReference Include="GetText.NET" Version="8.0.5" />
+        <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     </ItemGroup>
 
     <!--

@@ -68,7 +68,7 @@ internal static class SilenceChecks
             var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Add(new Command("fixture.privileged",args=>
             {
-                ran++;granted=args.Player.HasPermission("fixture.privileged");parameterSafe=args.Parameters.Single()==player.name;
+                ran++;granted=args.Player!.HasPermission("fixture.privileged");parameterSafe=args.Parameters.Single()==player.name;
                 args.Player.SendSuccessMessage("legacy成功");args.Player.SendErrorMessage("legacy错误");
                 world.ChatHelper.BroadcastChatMessage(NetworkText.FromLiteral("legacy广播"),Color.White,-1);
                 late=Task.Run(async()=>
@@ -89,9 +89,37 @@ internal static class SilenceChecks
             check("执行不改真实用户组和tempGroup",ReferenceEquals(ts.Group,group)&&ts.tempGroup is null&&!ts.HasPermission("fixture.privileged"));
             bool denied=await runner.ExecuteAsync(ts,world,new(){Command="fixture-auto name"},()=>true);
             check("普通权限不足时不执行且无聊天",!denied&&ran==1&&chat==0);
+            Add(new Command(args=>
+            {
+                args.Player!.SendSuccessMessage("仅自己可见");
+                world.ChatHelper.SendChatMessageToClient(NetworkText.FromLiteral("其他人"),Color.White,slot+1);
+                world.ChatHelper.BroadcastChatMessage(NetworkText.FromLiteral("不能广播"),Color.White,-1);
+            },"fixture-personal"));
+            bool personal=await runner.ExecuteAsync(ts,world,new(){Command="fixture-personal",ReplyToPlayer=true},()=>true);
+            check("配置回复时仅触发者收到单发，广播及他人消息仍静默",personal&&chat==1);chat=0;
+            using(ToolCommandRunner.SuppressChat())
+                await runner.ExecuteAsync(ts,world,new(){Command="fixture-personal",ReplyToPlayer=true},()=>true);
+            check("内层回复不能解除外层静默",chat==0);
             int duplicated=0;Add(new Command(args=>duplicated++,"fixture-duplicate"));Add(new Command(args=>duplicated++,"fixture-duplicate"));
             _=await runner.ExecuteAsync(ts,world,new(){Command="fixture-duplicate"},()=>true);
             check("同名Legacy重复注册仍只执行一个处理器",duplicated==1);
+            var destination=new ServerContext("目的",new FixtureWorld("目的"),new Logger());
+            destination.Main.player[slot]=player;
+            bool readDestination=false,grantedAfterMove=false;
+            Add(new Command(args=>{
+                SetRoute(destination);
+                readDestination=ReferenceEquals(ts.GetCurrentServer(),destination)&&ReferenceEquals(ts.TPlayer,player);
+                grantedAfterMove=ts.HasPermission("fixture.privileged");
+            },"fixture-move"));
+            try
+            {
+                bool moved=await runner.ExecuteAsync(ts,world,new(){Command="fixture-move",AsAdmin=true},
+                    ()=>ReferenceEquals(UnifiedServerCoordinator.GetClientCurrentlyServer(slot),world),()=>true);
+                check("同连接换图时欢迎钩子能读取目标世界和玩家",moved&&readDestination);
+                check("换图后不携带来源世界临时权限",moved&&!grantedAfterMove);
+            }
+            finally {SetRoute(world);}
+
             bool staleBlocked=false;Task? staleTask=null;var staleRelease=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Add(new Command(args=>staleTask=Task.Run(async()=>
             {

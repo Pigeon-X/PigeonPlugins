@@ -3,6 +3,11 @@ using Terraria;
 using Terraria.ID;
 using Terraria.Net;
 using TerrariaApi.Server;
+using UnifierTSL;
+using UnifierTSL.Servers;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
+using UnifierTSL.Plugins;
 using TShockAPI;
 using TShockAPI.DB;
 using TShockAPI.Hooks;
@@ -14,12 +19,13 @@ using GetDataHandlers = global::FixTools.CompatGetDataHandlers;
 namespace FixTools;
 
 [ApiVersion(2, 1)]
+[PluginMetadata("FixTools", "2026.12.17", "羽学 / UnifierTSL port", "流光系统")]
 public partial class FixTools : TerrariaPlugin
 {
     #region 插件信息
     public override string Name => PluginName;
     public override string Author => "羽学";
-    public override Version Version => new(2026, 9, 28);
+    public override Version Version => new(2026, 12, 17);
     public override string Description => "本插件涵盖超级多功能,指令:/pt";
     #endregion
 
@@ -32,16 +38,64 @@ public partial class FixTools : TerrariaPlugin
     public static readonly string MainPath = Path.Combine(TShock.SavePath, PluginName); // 主文件夹路径
     public static readonly string ConfigPath = Path.Combine(MainPath, "配置文件.json"); // 配置文件路径
     private readonly Main _game;
+    private bool maintenanceOnly;
+    private SurvivalPlan? survivalPlan;
+
+    // Dimension servers own login, world saves and game progression outside FixTools.
+    private static void BackupSpawn(object? sender, GetDataHandlers.SpawnEventArgs args)
+        => PlayerBackupService.BackupOnJoinIfMissing(args.Player);
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TSPlayer, object> saved = new();
+
+    // LeaveEvent is conditional on IsActive. A proxy transfer can go straight to SocketResetEvent.
+    private void BackupLeave(ref ReadonlyNoCancelEventArgs<LeaveEvent> args)
+        => SaveDepartingPlayer(args.Content.Who, args.Content.Server);
+
+    private void BackupReset(ref ReadonlyNoCancelEventArgs<SocketResetEvent> args)
+        => SaveDepartingPlayer(args.Content.Who, args.Content.Server);
+
+    private void SaveDepartingPlayer(int who, ServerContext server)
+    {
+        if ((uint)who >= (uint)TShock.Players.Length || server is null ||
+            TShock.Players[who] is not { IsLoggedIn: true, Account.ID: > 0 } player ||
+            !ReferenceEquals(player.GetCurrentServer(), server) ||
+            !ReferenceEquals(server.Main.player[who], player.TPlayer) ||
+            !saved.TryAdd(player, new object())) return;
+        PlayerBackupService.BackupOnLeave(player);
+    }
+
+    private static void AddBackupCommands()
+    {
+        TShockAPI.Commands.ChatCommands.Add(new Command(Prem, PlayerBackupService.HandleBackupCommand, "pbackup", "备份查询") { AllowServer = true, HelpText = "查询玩家退出备份" });
+        TShockAPI.Commands.ChatCommands.Add(new Command(Prem, PlayerBackupService.HandleRestoreCommand, "prestore", "备份恢复") { AllowServer = true, HelpText = "恢复玩家 SSC" });
+    }
     #endregion
 
     #region 注册与释放
+    public FixTools() : base(null!) { }
     public FixTools(Main game) : base(game) { _game = game; }
     public override void Initialize()
     {
+        maintenanceOnly = File.Exists(Path.Combine(TShock.SavePath, "dimension-transfer.json"));
+        if (maintenanceOnly)
+        {
+            LoadMaintenanceSettings();
+            using var role = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(TShock.SavePath, "dimension-transfer.json")));
+            if (role.RootElement.GetProperty("Role").GetString() == "live" && File.Exists(SurvivalPlan.PathName))
+                survivalPlan = new SurvivalPlan();
+            GeneralHooks.ReloadEvent += ReloadMaintenance;
+            GetDataHandlers.PlayerSpawn.Register(BackupSpawn);
+            UnifierApi.EventHub.Netplay.LeaveEvent.Register(BackupLeave, HandlerPriority.AboveNormal);
+            UnifierApi.EventHub.Netplay.SocketResetEvent.Register(BackupReset, HandlerPriority.AboveNormal);
+            On.Terraria.GameContent.CraftingRequestsSystemContext.CanCraftFromChest += CanCraft.OnCanCraftFromChest;
+            AddBackupCommands();
+            TShock.Log.ConsoleInfo("[FixTools] 已启用玩家备份、恢复和区域箱子合成保护");
+            return;
+        }
         LoadConfig(); // 加载配置文件
         ProgressControl.PControl.Enable(_game);
         GeneralHooks.ReloadEvent += ReloadConfig;
-        ServerApi.Hooks.GamePostInitialize.Register(this, this.GamePost, 9999);
+        ServerApi.Hooks.GamePostInitialize.Register(this, this.GamePost);
         ServerApi.Hooks.ServerJoin.Register(this, OnServerJoin);
         GetDataHandlers.PlayerSpawn.Register(this.OnPlayerSpawn);
         GetDataHandlers.PlayerUpdate.Register(this.OnPlayerUpdate);
@@ -62,8 +116,7 @@ public partial class FixTools : TerrariaPlugin
         TShockAPI.Commands.ChatCommands.Add(new Command(Prem, PoutCmd.Pouts, pt, "pt"));
         TShockAPI.Commands.ChatCommands.Add(new Command(string.Empty, BakCmd.bakCmd, bak));
         TShockAPI.Commands.ChatCommands.Add(new Command(string.Empty, TeamData.tvCmd, "tv"));
-        TShockAPI.Commands.ChatCommands.Add(new Command(Prem, PlayerBackupService.HandleBackupCommand, "pbackup", "备份查询") { AllowServer = true, HelpText = "查询玩家退出备份" });
-        TShockAPI.Commands.ChatCommands.Add(new Command(Prem, PlayerBackupService.HandleRestoreCommand, "prestore", "备份恢复") { AllowServer = true, HelpText = "恢复玩家 SSC" });
+        AddBackupCommands();
         TShockAPI.Commands.ChatCommands.Add(new Command(Prem, ResetNow, "poutreset", "流光重置")
         {
             AllowServer = true,
@@ -75,6 +128,20 @@ public partial class FixTools : TerrariaPlugin
     {
         if (disposing)
         {
+            TShockAPI.Commands.ChatCommands.RemoveAll(x =>
+                x.CommandDelegate == PlayerBackupService.HandleBackupCommand ||
+                x.CommandDelegate == PlayerBackupService.HandleRestoreCommand);
+            if (maintenanceOnly)
+            {
+                survivalPlan?.Dispose();
+                GeneralHooks.ReloadEvent -= ReloadMaintenance;
+                GetDataHandlers.PlayerSpawn.UnRegister(BackupSpawn);
+                UnifierApi.EventHub.Netplay.LeaveEvent.UnRegister(BackupLeave);
+                UnifierApi.EventHub.Netplay.SocketResetEvent.UnRegister(BackupReset);
+                On.Terraria.GameContent.CraftingRequestsSystemContext.CanCraftFromChest -= CanCraft.OnCanCraftFromChest;
+                base.Dispose(disposing);
+                return;
+            }
             ProgressControl.PControl.Disable();
             GeneralHooks.ReloadEvent -= ReloadConfig;
             ServerApi.Hooks.GamePostInitialize.Deregister(this, this.GamePost);
@@ -105,9 +172,12 @@ public partial class FixTools : TerrariaPlugin
     }
     #endregion
 
+    private static ServerContext Root => UnifiedServerCoordinator.Servers.FirstOrDefault(s => s != null && s.IsRunning)!;
+    private static bool PluginLoaded(string n) => UnifierApi.PluginHosts.RegisteredPluginHosts.SelectMany(h => h.Plugins).Any(p => p.Name == n);
+
     private static void ResetNow(CommandArgs args)
     {
-        PoutCmd.Pouts(new CommandArgs("reset yes", args.Player, new List<string> { "reset", "yes" }));
+        PoutCmd.Pouts(new CommandArgs("reset yes", args.Executor, new List<string> { "reset", "yes" }));
     }
 
     #region 配置重载读取与写入方法
@@ -145,6 +215,32 @@ public partial class FixTools : TerrariaPlugin
         catch (Exception ex)
         {
             TShock.Log.ConsoleError($"[{PluginName}]：旧版插件数据目录迁移失败：{ex.Message}");
+        }
+    }
+
+    private static void ReloadMaintenance(ReloadEventArgs args) => LoadMaintenanceSettings();
+
+    private static void LoadMaintenanceSettings()
+    {
+        Directory.CreateDirectory(MainPath);
+        var config = File.Exists(ConfigPath) ? Configuration.Read() : new Configuration();
+        config.AutoRegister = config.AutoPerm = config.AutoAddGM = config.AutoGod = false;
+        config.ProgressLock = config.NoVisualLimit = config.TeamMode = config.MotdEnabled = false;
+        config.GameVersion = -1;
+        config.AllowRegionGroup ??= [];
+        Config = config;
+        if (!File.Exists(ConfigPath))
+        {
+            var settings = new Dictionary<string, object>
+            {
+                ["玩家进入补备份"] = config.BackupPlayerOnJoin,
+                ["玩家退出备份"] = config.BackupPlayerOnLeave,
+                ["玩家备份保留数量"] = config.PlayerBackupKeep,
+                ["禁用区域箱子材料"] = config.NoUseRgionCheat,
+                ["禁用区域箱子范围"] = config.NoUseCheatRange,
+                ["允许区域合成组"] = config.AllowRegionGroup
+            };
+            File.WriteAllText(ConfigPath, Newtonsoft.Json.JsonConvert.SerializeObject(settings, Newtonsoft.Json.Formatting.Indented));
         }
     }
 
@@ -233,7 +329,7 @@ public partial class FixTools : TerrariaPlugin
             {
                 Console.WriteLine($"[自动注册功能]");
                 var caibot = "CaiBotLitePlugin";
-                var hasCaibot = ServerApi.Plugins.Any(p => p.Plugin.Name == caibot);
+                var hasCaibot = PluginLoaded(caibot);
                 if (hasCaibot)
                 {
                     Config.AutoRegister = false;
@@ -272,7 +368,7 @@ public partial class FixTools : TerrariaPlugin
             if (Config.AutoRegister)
             {
                 var caibot = "CaiBotLitePlugin";
-                var hasCaibot = ServerApi.Plugins.Any(p => p.Plugin.Name == caibot);
+                var hasCaibot = PluginLoaded(caibot);
                 if (hasCaibot)
                 {
                     Config.AutoRegister = false;
@@ -301,7 +397,7 @@ public partial class FixTools : TerrariaPlugin
         if (user is null)
         {
             // 如果有Caibot 或 假人插件则返回
-            var hasCaibot = ServerApi.Plugins.Any(p => p.Plugin.Name == "CaiBotLitePlugin" || p.Plugin.Name == "假人插件");
+            var hasCaibot = PluginLoaded("CaiBotLitePlugin") || PluginLoaded("假人插件");
             if (!Config.AutoRegister || hasCaibot) return;
 
             // 如果开启随机密码则应用随机,否则使用默认密码
@@ -381,11 +477,10 @@ public partial class FixTools : TerrariaPlugin
         // 管理进服无敌
         if (Config.AutoGod && plr.HasPermission(Prem) && e.SpawnContext == PlayerSpawnContext.SpawningIntoWorld)
         {
-            var Power = CreativePowerManager.Instance.GetPower<CreativePowers.GodmodePower>();
-            Power.SetEnabledState(plr.Index, true);
+            var srv385 = plr.GetCurrentServer(); var Power = srv385.CreativePowerManager.GetPower<CreativePowers.GodmodePower>();
+            Power.SetEnabledState(srv385, plr.Index, true);
 
-            // 下面2条消息管理自己看不见,其他玩家可以看见(因为事件本身比玩家完全进来触发要早)
-            CompatHooks.AllTargets.SendMessage(Grad("已为[c/4CB5DE:管理员] {玩家名} 开启无敌模式", plr), color);
+            // 切图会再次触发出生事件，静默开启管理员无敌。
             CompatHooks.AllTargets.SendMessage(Grad("当前进度:{进度}"), color);
         }
 
@@ -586,7 +681,7 @@ public partial class FixTools : TerrariaPlugin
     #region 跨版本进服方法
     private void OnNetGetData(GetDataEventArgs args)
     {
-        if (args.MsgID == PacketTypes.ConnectRequest)
+        if (args.MsgID == TrProtocol.MessageID.ConnectRequest)
         {
             if (!Config.NoVisualLimit) return;
 
@@ -594,31 +689,31 @@ public partial class FixTools : TerrariaPlugin
 
             if (Main.netMode is not 2) return;
 
-            RemoteClient client = Netplay.Clients[args.Msg.whoAmI];
+            RemoteClient client = Root.Netplay.Clients[args.Msg.whoAmI];
             RemoteAddress ip = client.Socket.GetRemoteAddress();
 
-            if (Main.dedServ && Netplay.IsBanned(ip))
+            if (Root.Main.dedServ && Netplay.IsBanned(ip))
             {
                 // 因封禁,禁止玩家连接
-                NetMessage.TrySendData(MessageID.Kick, args.Msg.whoAmI, -1, Lang.mp[3].ToNetworkText());
+                Root.NetMessage.TrySendData((int)MessageID.Kick, args.Msg.whoAmI, -1, Lang.mp[3].ToNetworkText());
             }
             else if (client.State == 0)
             {
-                if (string.IsNullOrEmpty(Netplay.ServerPassword))
+                if (string.IsNullOrEmpty(UnifiedServerCoordinator.ServerPassword))
                 {
                     // 无密码服务器，直接通过
                     client.State = 1;
-                    NetMessage.TrySendData(MessageID.PlayerInfo, args.Msg.whoAmI);
+                    Root.NetMessage.TrySendData((int)MessageID.PlayerInfo, args.Msg.whoAmI);
                 }
                 else
                 {
                     // 需要密码验证
                     client.State = -1;
-                    NetMessage.TrySendData(MessageID.RequestPassword, args.Msg.whoAmI);
+                    Root.NetMessage.TrySendData((int)MessageID.RequestPassword, args.Msg.whoAmI);
                 }
             }
         }
-        else if (args.MsgID == PacketTypes.PlayerPlatformInfo)
+        else if (args.MsgID == (TrProtocol.MessageID)164) // PlayerPlatformInfo（手机端）＝164（1.4.5 官方包号；TrProtocol 枚举未命名，按协议库补丁 MessageID.cs 校对）
         {
             // 定位到数据包内容（跳过 PacketId）
             args.Msg.reader.BaseStream.Position = args.Index;

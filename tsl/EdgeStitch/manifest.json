@@ -1,0 +1,8 @@
+{
+  "README": {
+    "Description": "同尺寸世界边界换乘，优先地面，无地面保留高度与惯性，等待目标世界出生确认"
+  },
+  "README.en-US": {
+    "Description": "Same-height boundary transfer with spawn confirmation for UnifierTSL"
+  }
+}

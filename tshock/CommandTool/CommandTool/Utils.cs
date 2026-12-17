@@ -60,3 +60,39 @@ internal static class Utils
         player.SetData("SwitchCooding", coodingInfo);
     }
 }
+
+internal static class PlaceholderBridge
+{
+    private static bool _init;
+    private static object _manager;
+    private static System.Reflection.MethodInfo _getText;
+
+    private static void Init()
+    {
+        if (_init) return;
+        _init = true;
+        try
+        {
+            var t = Type.GetType("PlaceholderAPI.PlaceholderAPI, PlaceholderAPI");
+            if (t == null) return;
+            var inst = t.GetProperty("Instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.GetValue(null);
+            if (inst == null) return;
+            _manager = t.GetField("placeholderManager", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)?.GetValue(inst);
+            if (_manager == null) return;
+            _getText = _manager.GetType().GetMethod("GetText", new[] { typeof(string), typeof(TSPlayer) });
+        }
+        catch { }
+    }
+
+    internal static string GetText(string text, TSPlayer player)
+    {
+        try
+        {
+            Init();
+            if (_getText != null && _manager != null)
+                return (string)_getText.Invoke(_manager, new object[] { text, player });
+        }
+        catch { }
+        return text;
+    }
+}

@@ -1,4 +1,6 @@
-using System.Text;
+﻿using System.Text;
+using LinqToDB;
+using LinqToDB.Data;
 using DeathEvent;
 using Terraria;
 using Terraria.GameContent;
@@ -9,6 +11,7 @@ using TShockAPI;
 using TShockAPI.DB;
 using static FixTools.FixTools;
 using static FixTools.Utils;
+using UnifierTSL;
 
 namespace FixTools;
 
@@ -451,7 +454,7 @@ internal class PoutCmd
     private static void AutoReg(CommandArgs args, TSPlayer plr)
     {
         var caibot = "CaiBotLitePlugin";
-        var hasCaibot = ServerApi.Plugins.Any(p => p.Plugin.Name == caibot);
+        var hasCaibot = false; // UTSL: ServerApi.Plugins 不存在（CaiBotLite 生态不可用），保守 stub
         if (hasCaibot)
         {
             plr.SendMessage($"检测到已安装 {caibot} 插件，本功能已禁用", color);
@@ -651,7 +654,7 @@ internal class PoutCmd
 
             content.AppendLine("《TShock服务器权限组列表》");
             content.AppendLine($"生成时间: {DateTime.Now:yyyy年MM月dd日 HH:mm:ss}");
-            content.AppendLine($"服务器: {Main.worldName}");
+            content.AppendLine($"服务器: {plr.GetCurrentServer()?.Main.worldName ?? ""}");
             content.AppendLine("-".PadRight(50, '-') + "\n");
 
             foreach (var group in groups.OrderBy(g => g.Name))
@@ -741,7 +744,7 @@ internal class PoutCmd
             if (plr == CompatHooks.ServerTarget)
             {
                 foreach (var cmd in execList)
-                    TShockAPI.Commands.HandleCommand(plr, cmd);
+                    TShockAPI.Commands.HandleCommand(new CommandExecutor(plr.GetCurrentServer(), (byte)plr.Index), cmd);
             }
             else
             {
@@ -750,7 +753,7 @@ internal class PoutCmd
                 {
                     plr.Group = new SuperAdminGroup();
                     foreach (var cmd in execList)
-                        TShockAPI.Commands.HandleCommand(plr, cmd);
+                        TShockAPI.Commands.HandleCommand(new CommandExecutor(plr.GetCurrentServer(), (byte)plr.Index), cmd);
                 }
                 finally
                 {
@@ -782,7 +785,7 @@ internal class PoutCmd
         {
             try
             {
-                TShock.DB.Query(sql);
+                TShock.DB.Execute(sql);
                 ok++;
             }
             catch (Exception ex)
@@ -1062,7 +1065,7 @@ internal class PoutCmd
     {
         try
         {
-            int size = GetWorldSize();
+            int size = GetWorldSize(plr);
             if (size == 0)
             {
                 plr.SendMessage("无法获取地图尺寸，修复失败", color);
@@ -1177,7 +1180,7 @@ internal class PoutCmd
             p?.Kick($"{PluginName} 正在修复地图区块缺失bug,请10秒后重进", true, true);
         });
 
-        TShockAPI.Commands.HandleCommand(CompatHooks.ServerTarget, "/off");
+        TShockAPI.Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/off");
     }
     #endregion
 
@@ -1190,7 +1193,8 @@ internal class PoutCmd
         }
         catch { }
 
-        Netplay.SaveOnServerExit = false; //不保存地图
+        foreach (var sv in UnifiedServerCoordinator.Servers)
+            sv.Netplay.SaveOnServerExit = false; //不保存地图
 
         var field = typeof(Netplay).GetField("Disconnect");
         if (field != null)
@@ -1198,7 +1202,7 @@ internal class PoutCmd
         else
             TShock.Log.ConsoleWarn("[FixTools] Netplay.Disconnect 字段不存在，已跳过");
 
-        TShock.ShuttingDown = true; //关闭服务器
+        // TShock.ShuttingDown 在新运行时已移除（二进制+反编译双证）；进程紧随 Environment.Exit 退出，无需该标记
         Environment.Exit(0); //退出程序
     }
     #endregion
@@ -1623,6 +1627,7 @@ internal class PoutCmd
             plr.SendMessage("请进入游戏后再使用本指令", color);
             return;
         }
+        var srv = plr.GetCurrentServer(); if (srv == null) { plr.SendMessage("未找到当前服务器上下文", color); return; }
 
         // 检查是否有确认参数
         if (args.Parameters.Count < 1)
@@ -1643,18 +1648,18 @@ internal class PoutCmd
 
                     if (!flag)
                     {
-                        for (var x = 0; x < Main.maxTilesX; x++)
+                        for (var x = 0; x < srv.Main.maxTilesX; x++)
                         {
-                            for (var y = 0; y < Main.maxTilesY; y++)
+                            for (var y = 0; y < srv.Main.maxTilesY; y++)
                             {
-                                var tile = Main.tile[x, y];
+                                var tile = srv.Main.tile[x, y];
                                 if (tile != null && tile.liquidType() == LiquidID.Shimmer)
                                 {
                                     x2 = x;
                                     y2 = y - 3;
 
                                     if (!tile.active())
-                                        WorldGen.PlaceTile(x, y, TileID.GrayBrick, false, true, -1, 0);
+                                        srv.WorldGen.PlaceTile(x, y, TileID.GrayBrick, false, true, -1, 0);
 
                                     flag = true;
                                     break;

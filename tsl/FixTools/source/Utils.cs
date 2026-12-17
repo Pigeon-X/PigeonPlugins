@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Xna.Framework;
@@ -142,7 +142,7 @@ internal class Utils
 
         // 服务器名
         text = Regex.Replace(text, @"\{服务器名\}",
-            TShock.Config.GlobalSettings.UseServerName ? TShock.Config.GlobalSettings.ServerName : Main.worldName,
+            TShock.Config.GlobalSettings.UseServerName ? TShock.Config.GlobalSettings.ServerName : (plr.GetCurrentServer()?.Main.worldName ?? ""),
             RegexOptions.IgnoreCase);
 
         // 在线人数
@@ -168,14 +168,15 @@ internal class Utils
         }
 
         // 进度
-        if (GetProgress().Count > 0)
-            text = Regex.Replace(text, @"\{进度\}", string.Join(",", GetProgress()), RegexOptions.IgnoreCase);
+        if (GetProgress(plr).Count > 0)
+            text = Regex.Replace(text, @"\{进度\}", string.Join(",", GetProgress(plr)), RegexOptions.IgnoreCase);
         else
             text = Regex.Replace(text, @"\{进度\}", "无", RegexOptions.IgnoreCase);
 
         // 当前入侵事件
-        if (Main.invasionType > 0)
-            text = Regex.Replace(text, @"\{当前入侵\}", GetInvasionName(Main.invasionType), RegexOptions.IgnoreCase);
+        int invasionType = plr.GetCurrentServer()?.Main.invasionType ?? 0;
+        if (invasionType > 0)
+            text = Regex.Replace(text, @"\{当前入侵\}", GetInvasionName(invasionType), RegexOptions.IgnoreCase);
         else
             text = Regex.Replace(text, @"\{当前入侵\}", "无", RegexOptions.IgnoreCase);
 
@@ -327,15 +328,18 @@ internal class Utils
     #endregion
 
     #region 获取地图大小
-    public static int GetWorldSize()
+    public static int GetWorldSize(TSPlayer plr)
     {
-        switch (Main.maxTilesX)
+        var server = plr?.GetCurrentServer();
+        if (server == null)
+            return 0;
+        switch (server.Main.maxTilesX)
         {
-            case 4200 when Main.maxTilesY == 1200:
+            case 4200 when server.Main.maxTilesY == 1200:
                 return 1;
-            case 6400 when Main.maxTilesY == 1800:
+            case 6400 when server.Main.maxTilesY == 1800:
                 return 2;
-            case 8400 when Main.maxTilesY == 2400:
+            case 8400 when server.Main.maxTilesY == 2400:
                 return 3;
             default:
                 return 0;
@@ -507,15 +511,18 @@ internal class Utils
     #endregion
 
     #region 获取进度
-    public static List<string> GetProgress()
+    public static List<string> GetProgress(TSPlayer plr)
     {
         var prog = new List<string>();
+        var server = plr?.GetCurrentServer();
+        if (server == null)
+            return prog;
 
         // 按照从高到低的进度检查
-        if (NPC.downedMoonlord)
+        if (server.NPC.downedMoonlord)
             prog.Add("月总");
 
-        if (NPC.downedTowerNebula && NPC.downedTowerSolar && NPC.downedTowerStardust && NPC.downedTowerVortex)
+        if (server.NPC.downedTowerNebula && server.NPC.downedTowerSolar && server.NPC.downedTowerStardust && server.NPC.downedTowerVortex)
         {
             prog.Add("四柱");
             prog.Remove("日耀");
@@ -525,49 +532,49 @@ internal class Utils
         }
         else
         {
-            if (NPC.downedTowerSolar)
+            if (server.NPC.downedTowerSolar)
                 prog.Add("日耀");
-            if (NPC.downedTowerVortex)
+            if (server.NPC.downedTowerVortex)
                 prog.Add("星旋");
-            if (NPC.downedTowerStardust)
+            if (server.NPC.downedTowerStardust)
                 prog.Add("星尘");
-            if (NPC.downedTowerNebula)
+            if (server.NPC.downedTowerNebula)
                 prog.Add("星云");
         }
 
-        if (NPC.downedAncientCultist)
+        if (server.NPC.downedAncientCultist)
             prog.Add("拜月");
 
-        if (Terraria.GameContent.Events.DD2Event._spawnedBetsyT3)
+        if (server.DD2Event._spawnedBetsyT3)
             prog.Add("双足翼龙");
 
-        if (NPC.downedMartians)
+        if (server.NPC.downedMartians)
             prog.Add("火星");
 
-        if (NPC.downedGolemBoss)
+        if (server.NPC.downedGolemBoss)
             prog.Add("石巨人");
 
-        if (NPC.downedEmpressOfLight)
+        if (server.NPC.downedEmpressOfLight)
             prog.Add("光女");
 
-        if (NPC.downedChristmasTree ||
-            NPC.downedChristmasIceQueen ||
-            NPC.downedChristmasSantank)
+        if (server.NPC.downedChristmasTree ||
+            server.NPC.downedChristmasIceQueen ||
+            server.NPC.downedChristmasSantank)
             prog.Add("霜月");
 
-        if (NPC.downedHalloweenTree || NPC.downedHalloweenKing)
+        if (server.NPC.downedHalloweenTree || server.NPC.downedHalloweenKing)
             prog.Add("南瓜月");
 
-        if (NPC.downedPlantBoss)
+        if (server.NPC.downedPlantBoss)
             prog.Add("世花");
 
-        if (NPC.downedFishron)
+        if (server.NPC.downedFishron)
             prog.Add("猪鲨");
 
         // 机械三王判断
-        if (NPC.downedMechBoss1 && NPC.downedMechBoss2 && NPC.downedMechBoss3)
+        if (server.NPC.downedMechBoss1 && server.NPC.downedMechBoss2 && server.NPC.downedMechBoss3)
         {
-            if (!Main.zenithWorld)
+            if (!server.Main.zenithWorld)
                 prog.Add("三王");
             else
                 prog.Add("美杜莎");
@@ -578,42 +585,42 @@ internal class Utils
         }
         else
         {
-            if (NPC.downedMechBoss2)
+            if (server.NPC.downedMechBoss2)
                 prog.Add("双子眼");
-            if (NPC.downedMechBoss3)
+            if (server.NPC.downedMechBoss3)
                 prog.Add("机械骷髅王");
-            if (NPC.downedMechBoss1)
+            if (server.NPC.downedMechBoss1)
                 prog.Add("毁灭者");
         }
 
-        if (NPC.downedQueenSlime)
+        if (server.NPC.downedQueenSlime)
             prog.Add("史后");
 
-        if (NPC.downedPirates)
+        if (server.NPC.downedPirates)
             prog.Add("海盗");
 
-        if (Main.hardMode)
+        if (server.Main.hardMode)
             prog.Add("肉山");
 
-        if (NPC.downedBoss3)
+        if (server.NPC.downedBoss3)
             prog.Add("骷髅王");
 
-        if (NPC.downedQueenBee)
+        if (server.NPC.downedQueenBee)
             prog.Add("蜂王");
 
-        if (NPC.downedBoss2)
+        if (server.NPC.downedBoss2)
             prog.Add("世吞克脑");
 
-        if (NPC.downedDeerclops)
+        if (server.NPC.downedDeerclops)
             prog.Add("鹿角怪");
 
-        if (NPC.downedSlimeKing)
+        if (server.NPC.downedSlimeKing)
             prog.Add("史王");
 
-        if (NPC.downedBoss1)
+        if (server.NPC.downedBoss1)
             prog.Add("克眼");
 
-        if (NPC.downedGoblins)
+        if (server.NPC.downedGoblins)
             prog.Add("哥布林");
 
         return prog;
@@ -638,6 +645,7 @@ internal class Utils
     public static bool UseEventItem(TSPlayer plr, HashSet<int> itemType)
     {
         var sel = plr.SelectedItem;
+        var server = plr.GetCurrentServer();
 
         if (sel == null || sel.IsAir) return false;
 
@@ -646,15 +654,18 @@ internal class Utils
             sel.stack--;
 
             if (sel.stack == 0)
-                sel.TurnToAir();
+                sel.TurnToAir(server);
 
             // 移除玩家物品
-            plr.SendData(PacketTypes.PlayerSlot, "", plr.Index, plr.TPlayer.selectedItem);
+            plr.SendData(TrProtocol.MessageID.PlayerSlot, "", plr.Index, plr.TPlayer.selectedItem);
 
             // 重置现有入侵状态
-            Main.invasionType = 0;
-            Main.invasionSize = 0;
-            Main.invasionDelay = 0;
+            if (server != null)
+            {
+                server.Main.invasionType = 0;
+                server.Main.invasionSize = 0;
+                server.Main.invasionDelay = 0;
+            }
 
             return true;
         }

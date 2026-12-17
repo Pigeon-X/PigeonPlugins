@@ -16,8 +16,15 @@ public sealed class RewardStore
 
     public void EnsureSchema()
     {
+#if UTSL
+        var storage = TShock.Config.GlobalSettings.StorageType;
+        var timestampType = storage.Equals("postgres", StringComparison.OrdinalIgnoreCase)
+            ? "TIMESTAMP"
+            : "DATETIME";
+#else
         var sqlType = TShock.DB.GetSqlType();
         var timestampType = sqlType == SqlType.Postgres ? "TIMESTAMP" : "DATETIME";
+#endif
         TShock.DB.Query($@"
 CREATE TABLE IF NOT EXISTS {TableName} (
     PlayerName VARCHAR(200) NOT NULL,

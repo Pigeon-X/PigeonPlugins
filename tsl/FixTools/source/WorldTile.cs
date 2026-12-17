@@ -8,6 +8,7 @@ using System.Diagnostics;
 using Terraria.ID;
 using Terraria.Utilities;
 using TShockAPI;
+using UnifierTSL.Servers;
 using static FixTools.FixTools;
 using static FixTools.PlayerState;
 using static FixTools.Utils;
@@ -205,8 +206,9 @@ public static class WorldTile
     /// </summary>
     public static void UndoCmd(TSPlayer plr)
     {
+        var srv = plr.GetCurrentServer();
         // 弹出该玩家的撤销操作栈顶元素
-        var op = PopUndo(plr.Name);
+        var op = PopUndo(srv, plr.Name);
         if (op == null)
         {
             plr.SendMessage("\n没有可撤销的操作记录", color);
@@ -214,9 +216,9 @@ public static class WorldTile
         }
 
         // 修复图格：将区域还原为操作前的状态，count 接收修复的图格数量
-        int count = FixTile(op.Area, op.BeforeState, 0);
+        int count = FixTile(srv, op.Area, op.BeforeState, 0);
         // 修复箱子/实体/标牌
-        FixItem(op.BeforeState);
+        FixItem(srv, op.BeforeState);
         plr.SendMessage(Grad($"\n撤销成功！恢复 {count} 个图格"), color);
     }
     #endregion
@@ -257,6 +259,7 @@ public static class WorldTile
     /// </summary>
     private static void HandlePst(CommandArgs args, TSPlayer plr)
     {
+        var srv = plr.GetCurrentServer();
         // 无参数时列出所有可用建筑
         if (args.Parameters.Count < 3)
         {
@@ -285,11 +288,11 @@ public static class WorldTile
                 plr.SendMessage($"索引 {idx} 无效，共 {names.Count} 个建筑", color);
                 return;
             }
-            clip = LoadClip(names[idx - 1]); // 根据名称加载建筑数据
+            clip = LoadClip(srv, names[idx - 1]); // 根据名称加载建筑数据
         }
         else
         {
-            clip = LoadClip(input); // 直接按名称加载
+            clip = LoadClip(srv, input); // 直接按名称加载
         }
 
         if (clip == null)
@@ -314,7 +317,7 @@ public static class WorldTile
         int startY = py - h; // 头顶模式，建筑底部对齐玩家脚下？实际上是玩家坐标的 y 减去高度，即建筑顶部对齐玩家头顶？
 
         // 检查是否超出世界边界
-        if (startX < 0 || startX + w >= Main.maxTilesX || startY < 0 || startY + h >= Main.maxTilesY)
+        if (startX < 0 || startX + w >= srv.Main.maxTilesX || startY < 0 || startY + h >= srv.Main.maxTilesY)
         {
             plr.SendMessage("目标区域超出世界边界", color);
             return;
@@ -322,8 +325,8 @@ public static class WorldTile
 
         Rectangle rect = new Rectangle(startX, startY, w, h);
         // 保存粘贴前的区域状态以便撤销
-        var before = GetTileData(rect);
-        var stack = LoadUndo(plr.Name);
+        var before = GetTileData(srv, rect);
+        var stack = LoadUndo(srv, plr.Name);
         stack.Push(new UndoOperation { Area = rect, BeforeState = before, Timestamp = DateTime.Now });
         SaveUndo(plr.Name, stack);
 
@@ -336,11 +339,11 @@ public static class WorldTile
         Task.Run(() =>
         {
             // 先清除目标区域内的所有箱子、实体、标牌
-            KillAll(startX, startX + w - 1, startY, startY + h - 1);
-            count = FixTile(rect, data, count); // 粘贴图格
+            KillAll(srv, startX, startX + w - 1, startY, startY + h - 1);
+            count = FixTile(srv, rect, data, count); // 粘贴图格
         }).ContinueWith(_ =>
         {
-            FixItem(data); // 粘贴箱子、实体、标牌
+            FixItem(srv, data); // 粘贴箱子、实体、标牌
             sw.Stop();
 
             plr.SendMessage(Grad($"粘贴 {input} 完成！已创造: {count} 个图格," +
@@ -420,10 +423,10 @@ public static class WorldTile
         {
             int w = src.Tiles.GetLength(0);
             int h = src.Tiles.GetLength(1);
-            dst.Tiles = new Tile[w, h];
+            dst.Tiles = new Terraria.TileData[w, h];
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
-                    dst.Tiles[x, y] = (Tile)src.Tiles[x, y].Clone();
+                    dst.Tiles[x, y] = (Terraria.TileData)src.Tiles[x, y].Clone();
         }
 
         // 复制箱子，并偏移坐标
@@ -469,6 +472,7 @@ public static class WorldTile
     /// </summary>
     public static void FixSnap(GetDataHandlers.MassWireOperationEventArgs e, TSPlayer plr)
     {
+        var srv = plr.GetCurrentServer();
         var Mydata = GetData(plr.Name);
         int toolMode = e.ToolMode;
 
@@ -496,12 +500,12 @@ public static class WorldTile
             plr.SendMessage(Grad($"\n正在从备份恢复 ({x1},{y1}) => ({x2},{y2})"), color);
 
             // 从快照文件中读取指定区域的数据
-            var data = ReadWTile(snapPath, rect, signPath);
+            var data = ReadWTile(srv, snapPath, rect, signPath);
             if (data == null) return;
 
             // 保存当前区域状态以便撤销
-            var beforeState = GetTileData(rect);
-            var stack = LoadUndo(plr.Name);
+            var beforeState = GetTileData(srv, rect);
+            var stack = LoadUndo(srv, plr.Name);
             stack.Push(new UndoOperation { Area = rect, BeforeState = beforeState, Timestamp = DateTime.Now });
             SaveUndo(plr.Name, stack);
 
@@ -511,12 +515,12 @@ public static class WorldTile
             Task.Run(() =>
             {
                 // 清除区域内的箱子/实体/标牌
-                KillAll(rect.Left, rect.Right, rect.Top, rect.Bottom);
-                count = FixTile(rect, data, count); // 恢复图格
+                KillAll(srv, rect.Left, rect.Right, rect.Top, rect.Bottom);
+                count = FixTile(srv, rect, data, count); // 恢复图格
 
             }).ContinueWith(_ =>
             {
-                FixItem(data); // 恢复箱子/实体/标牌
+                FixItem(srv, data); // 恢复箱子/实体/标牌
                 // 删除临时快照文件
                 if (File.Exists(snapPath)) File.Delete(snapPath);
                 if (File.Exists(signPath)) File.Delete(signPath);
@@ -568,13 +572,13 @@ public static class WorldTile
             Mydata.rwDir = dir;
 
             // 保存撤销状态等（不变）
-            var beforeState = GetTileData(rect);
-            var stack = LoadUndo(plr.Name);
+            var beforeState = GetTileData(srv, rect);
+            var stack = LoadUndo(srv, plr.Name);
             stack.Push(new UndoOperation { Area = rect, BeforeState = beforeState, Timestamp = DateTime.Now });
             SaveUndo(plr.Name, stack);
 
             var sw = Stopwatch.StartNew();
-            Task.Run(() => ExecuteEdit(rect, op, a1, a2, a3, dir, toolMode)).ContinueWith(_ =>
+            Task.Run(() => ExecuteEdit(srv, rect, op, a1, a2, a3, dir, toolMode)).ContinueWith(_ =>
             {
                 sw.Stop();
                 plr.SendMessage(Grad($"操作完成，用时 {sw.ElapsedMilliseconds} ms\n撤销操作：/pt bk"), color);
@@ -593,7 +597,8 @@ public static class WorldTile
     /// </summary>
     private static void SaveBuild(TSPlayer plr, string name, Rectangle rect)
     {
-        var clip = GetTileData(rect); // 获取世界区域数据（绝对坐标）
+        var srv = plr.GetCurrentServer();
+        var clip = GetTileData(srv, rect); // 获取世界区域数据（绝对坐标）
 
         // 转换为相对坐标（相对于矩形左上角）直接调用 CloneOff 传入负偏移
         var relClip = CloneOff(clip, -rect.X, -rect.Y);
@@ -615,13 +620,13 @@ public static class WorldTile
     /// <summary>
     /// 从建筑文件加载 TileData
     /// </summary>
-    private static TileData? LoadClip(string name)
+    private static TileData? LoadClip(ServerContext srv, string name)
     {
         string path = GetClipPath(name);
         if (!File.Exists(path)) return null;
         using var baseStream = new GZipStream(new FileStream(path, FileMode.Open), CompressionMode.Decompress);
         using var reader = new BinaryReader(baseStream);
-        return ReadTileData(reader);
+        return ReadTileData(srv, reader);
     }
     #endregion
 
@@ -629,7 +634,7 @@ public static class WorldTile
     /// <summary>
     /// 将指定区域的图格替换为 TileData 中的数据，并返回修改的图格数量。
     /// </summary>
-    private static int FixTile(Rectangle rect, TileData data, int count)
+    private static int FixTile(ServerContext srv, Rectangle rect, TileData data, int count)
     {
         if (data.Tiles != null)
         {
@@ -638,20 +643,20 @@ public static class WorldTile
                 for (int y = 0; y < rect.Height; y++)
                 {
                     int wx = rect.X + x, wy = rect.Y + y;
-                    if (wx < 0 || wx >= Main.maxTilesX ||
-                        wy < 0 || wy >= Main.maxTilesY) continue;
+                    if (wx < 0 || wx >= srv.Main.maxTilesX ||
+                        wy < 0 || wy >= srv.Main.maxTilesY) continue;
 
                     var backup = data.Tiles[x, y];      // 要恢复的图格
-                    var current = Main.tile[wx, wy] ?? new Tile(); // 当前图格（若为 null 则新建）
+                    var current = srv.Main.tile[wx, wy]; // 当前图格（若为 null 则新建）
 
                     // 使用 TileSnapshot.TileStruct 比较两个图格是否相同（避免不必要的网络发送）
-                    var tsBackup = TileSnapshot.TileStruct.From(backup);
-                    var tsCurrent = TileSnapshot.TileStruct.From(current);
+                    var tsBackup = TileSnapshot.TileStruct.From(srv, backup);
+                    var tsCurrent = TileSnapshot.TileStruct.From(srv, current);
                     if (!tsBackup.Equals(tsCurrent))
                     {
-                        current.CopyFrom(backup); // 复制数据
+                        srv.Main.tile[wx, wy].CopyFrom(backup); // 复制数据
                         count++;
-                        NetMessage.SendTileSquare(-1, wx, wy); // 向所有客户端发送该图格的更新
+                        srv.NetMessage.SendTileSquare(-1, wx, wy); // 向所有客户端发送该图格的更新
                     }
                 }
             }
@@ -665,16 +670,16 @@ public static class WorldTile
     /// <summary>
     /// 根据 TileData 中的数据，在世界上放置箱子、实体和标牌
     /// </summary>
-    private static void FixItem(TileData data)
+    private static void FixItem(ServerContext srv, TileData data)
     {
         if (data.EntData != null)
         {
             foreach (var ed in data.EntData)
             {
                 // 放置实体，返回实体 ID
-                int id = TileEntity.Place(ed.X, ed.Y, ed.Type);
+                int id = srv.TileEntity.Place(ed.X, ed.Y, ed.Type);
                 if (id == -1 || ed.ExtraData == null) continue;
-                if (!TileEntity.ByID.TryGetValue(id, out var ent)) continue;
+                if (!srv.TileEntity.ByID.TryGetValue(id, out var ent)) continue;
 
                 // 从 ExtraData 中读取实体的额外数据（需要模拟 BinaryReader）
                 using var ms = new MemoryStream(ed.ExtraData);
@@ -688,7 +693,7 @@ public static class WorldTile
 
                 // 根据游戏版本读取剩余数据
                 var GameVersion = Config.GameVersion == -1 ? GameVersionID.Latest : Config.GameVersion;
-                ent.ReadExtraData(br, GameVersion, false);
+                ent.ReadExtraData(srv, br, GameVersion, false);
             }
         }
 
@@ -697,9 +702,9 @@ public static class WorldTile
             foreach (var chest in data.Chests)
             {
                 // 创建箱子，返回箱子索引
-                int idx = Chest.CreateChest(chest.x, chest.y);
+                int idx = srv.Chest.CreateChest(chest.x, chest.y);
                 if (idx == -1) continue;
-                var target = Main.chest[idx];
+                var target = srv.Main.chest[idx];
                 target.name = chest.name ?? "";
                 target.maxItems = chest.maxItems;
                 for (int s = 0; s < chest.maxItems; s++)
@@ -712,17 +717,17 @@ public static class WorldTile
             foreach (var sign in data.Signs)
             {
                 // 读取标牌（如果不存在则创建）
-                int sid = Sign.ReadSign(sign.x, sign.y, true);
-                Main.sign[sid].text = sign.text; // 设置文本
+                int sid = Sign.ReadSign(srv, sign.x, sign.y, true);
+                srv.Main.sign[sid].text = sign.text; // 设置文本
             }
         }
 
         // 强制所有玩家重新加载图格区域（将他们的 TileSections 标记为未加载）
         for (int i = 0; i < TShock.Players.Length; i++)
             if (TShock.Players[i]?.Active == true)
-                for (int j = 0; j < Main.maxSectionsX; j++)
-                    for (int k = 0; k < Main.maxSectionsY; k++)
-                        Netplay.Clients[i].TileSections[j, k] = false;
+                for (int j = 0; j < srv.Main.maxSectionsX; j++)
+                    for (int k = 0; k < srv.Main.maxSectionsY; k++)
+                        srv.Netplay.Clients[i].TileSections[j, k] = false;
     }
     #endregion
 
@@ -732,10 +737,13 @@ public static class WorldTile
     /// </summary>
     public static void SaveSnapshot(TSPlayer plr, bool showMag, string worldName, string exportDir)
     {
+        var srv = plr.GetCurrentServer();
         string tmpPath = Path.GetTempFileName(); // 临时文件
-        TileSnapshot.Create();    // 创建世界快照
-        TileSnapshot.Save(tmpPath); // 保存到临时文件
-        TileSnapshot.Clear();      // 清理快照
+        srv.TileSnapshot.Create();    // 创建世界快照
+        using (var snapFs = new FileStream(tmpPath, FileMode.Create))
+        using (var snapBw = new BinaryWriter(snapFs))
+            srv.TileSnapshot.Save(snapBw); // 保存到临时文件
+        srv.TileSnapshot.Clear();      // 清理快照
 
         string snapPath = Path.Combine(exportDir, $"{worldName}{TwsExt}");
         using (var fs = new FileStream(snapPath, FileMode.Create))
@@ -750,9 +758,9 @@ public static class WorldTile
         // 保存标牌
         string signPath = Path.Combine(exportDir, $"{worldName}{SgnExt}");
         var signs = new List<Sign>();
-        for (int i = 0; i < Main.sign.Length; i++)
+        for (int i = 0; i < srv.Main.sign.Length; i++)
         {
-            var s = Main.sign[i];
+            var s = srv.Main.sign[i];
             if (s != null && !string.IsNullOrEmpty(s.text))
                 signs.Add(new Sign { x = s.x, y = s.y, text = s.text });
         }
@@ -765,7 +773,7 @@ public static class WorldTile
     /// <summary>
     /// 从世界快照文件中读取指定矩形区域的数据
     /// </summary>
-    public static TileData? ReadWTile(string path, Rectangle rect, string? signPath = null)
+    public static TileData? ReadWTile(ServerContext srv, string path, Rectangle rect, string? signPath = null)
     {
         if (!File.Exists(path))
         {
@@ -780,25 +788,25 @@ public static class WorldTile
             stream.CopyTo(ms);
             ms.Position = 0;
             using var br = new BinaryReader(ms);
-            TileSnapshot.Load(br); // 从流中加载快照到 TileSnapshot 静态类
+            srv.TileSnapshot.Load(br); // 从流中加载快照到 TileSnapshot 静态类
 
-            if (!TileSnapshot.IsCreated)
+            if (!srv.TileSnapshot.IsCreated)
             {
                 TShock.Log.ConsoleError($"[{PluginName}]：地图快照加载失败");
                 return null;
             }
 
-            int w = TileSnapshot._worldFile.WorldSizeX; // 快照世界的宽度
-            int h = TileSnapshot._worldFile.WorldSizeY; // 快照世界的高度
+            int w = srv.TileSnapshot._worldFile.WorldSizeX; // 快照世界的宽度
+            int h = srv.TileSnapshot._worldFile.WorldSizeY; // 快照世界的高度
             if (rect.X < 0 || rect.Y < 0 || rect.Right > w || rect.Bottom > h)
             {
-                TileSnapshot.Clear();
+                srv.TileSnapshot.Clear();
                 return null;
             }
 
             var res = new TileData
             {
-                Tiles = new Tile[rect.Width, rect.Height],
+                Tiles = new Terraria.TileData[rect.Width, rect.Height],
                 Chests = new List<Chest>(),
                 EntData = new List<EntityData>(),
                 Signs = new List<Sign>()
@@ -809,13 +817,13 @@ public static class WorldTile
                 for (int y = 0; y < rect.Height; y++)
                 {
                     int wx = rect.X + x, wy = rect.Y + y;
-                    var ts = TileSnapshot._tiles[wx * h + wy]; // 快照图格（一维数组，索引 = x * 高度 + y）
-                    res.Tiles[x, y] = new Tile();
-                    ts.Apply(res.Tiles[x, y]); // 将快照数据应用到新 Tile 对象
+                    var ts = srv.TileSnapshot._tiles[wx * h + wy]; // 快照图格（一维数组，索引 = x * 高度 + y）
+                    res.Tiles[x, y] = new Terraria.TileData();
+                    ts.Apply(ref res.Tiles[x, y]); // 将快照数据应用到新 Tile 对象
                 }
 
             // 复制箱子（只要箱子覆盖的任何一个图格在区域内就包含）
-            foreach (var c in TileSnapshot._chests)
+            foreach (var c in srv.TileSnapshot._chests)
             {
                 if (c == null) continue;
                 if (rect.Contains(c.x, c.y) || rect.Contains(c.x + 1, c.y) ||
@@ -824,13 +832,13 @@ public static class WorldTile
             }
 
             // 复制实体
-            foreach (var e in TileSnapshot._tileEntities)
+            foreach (var e in srv.TileSnapshot._tileEntities)
             {
                 if (e == null || !rect.Contains(e.Position.X, e.Position.Y)) continue;
                 res.EntData.Add(CloneEntity(e, 0, 0)); // 使用辅助方法
             }
 
-            TileSnapshot.Clear(); // 清理快照
+            srv.TileSnapshot.Clear(); // 清理快照
 
             if (signPath != null && File.Exists(signPath))
                 res.Signs = LoadSigns(signPath); // 加载标牌
@@ -840,7 +848,7 @@ public static class WorldTile
         catch (Exception ex)
         {
             TShock.Log.ConsoleError($"[{PluginName}]：快照读取失败: {ex.Message}");
-            TileSnapshot.Clear();
+            srv.TileSnapshot.Clear();
             return null;
         }
     }
@@ -850,33 +858,33 @@ public static class WorldTile
     /// <summary>
     /// 销毁指定矩形区域内的所有箱子、实体和标牌
     /// </summary>
-    public static void KillAll(int startX, int endX, int startY, int endY)
+    public static void KillAll(ServerContext srv, int startX, int endX, int startY, int endY)
     {
         Rectangle rect = new Rectangle(startX, startY, endX - startX + 1, endY - startY + 1);
 
         // 移除所有在区域内的实体
-        var toRemove = TileEntity.ByPosition.Values
+        var toRemove = srv.TileEntity.ByPosition.Values
             .Where(te => rect.Contains(te.Position.X, te.Position.Y)).ToList();
-        foreach (var te in toRemove) TileEntity.Remove(te);
+        foreach (var te in toRemove) srv.TileEntity.Remove(te);
 
         // 遍历区域内每个图格
         for (int x = startX; x <= endX; x++)
             for (int y = startY; y <= endY; y++)
             {
-                var tile = Main.tile[x, y];
+                ref var tile = ref srv.Main.tile[x, y];
                 if (tile == null || !tile.active()) continue;
 
                 // 如果是箱子类图格，销毁箱子
                 if (TileID.Sets.BasicChest[tile.type] ||
                     TileID.Sets.BasicChestFake[tile.type] ||
                     TileID.Sets.BasicDresser[tile.type])
-                    Chest.DestroyChest(x, y);
+                    srv.Chest.DestroyChest(x, y);
 
                 // 如果是标牌类图格，销毁标牌
                 if (tile.type == TileID.Signs ||
                     tile.type == TileID.Tombstones ||
                     tile.type == TileID.AnnouncementBox)
-                    Sign.KillSign(x, y);
+                    Sign.KillSign(srv, x, y);
             }
     }
     #endregion
@@ -907,7 +915,7 @@ public static class WorldTile
     /// <summary>
     /// 从文件加载玩家的撤销栈
     /// </summary>
-    private static Stack<UndoOperation> LoadUndo(string playerName)
+    private static Stack<UndoOperation> LoadUndo(ServerContext srv, string playerName)
     {
         string path = Path.Combine(RestoreDir, $"{playerName}_undo.bak");
         if (!File.Exists(path)) return new Stack<UndoOperation>();
@@ -915,7 +923,7 @@ public static class WorldTile
         using var reader = new BinaryReader(stream);
         int count = reader.ReadInt32();
         var list = new List<UndoOperation>(count);
-        for (int i = 0; i < count; i++) list.Add(ReadUndoOp(reader));
+        for (int i = 0; i < count; i++) list.Add(ReadUndoOp(srv, reader));
         list.Reverse(); // 因为栈是后进先出，从文件读出的顺序是栈底到栈顶，反转后便于 Push/Pop
         return new Stack<UndoOperation>(list);
     }
@@ -923,22 +931,22 @@ public static class WorldTile
     /// <summary>
     /// 从 BinaryReader 读取一个 UndoOperation 对象
     /// </summary>
-    private static UndoOperation ReadUndoOp(BinaryReader reader)
+    private static UndoOperation ReadUndoOp(ServerContext srv, BinaryReader reader)
     {
         return new UndoOperation
         {
             Area = new Rectangle(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()),
             Timestamp = new DateTime(reader.ReadInt64()),
-            BeforeState = ReadTileData(reader)
+            BeforeState = ReadTileData(srv, reader)
         };
     }
 
     /// <summary>
     /// 从玩家的撤销栈弹出一个操作（从文件加载后删除）
     /// </summary>
-    public static UndoOperation? PopUndo(string playerName)
+    public static UndoOperation? PopUndo(ServerContext srv, string playerName)
     {
-        var stack = LoadUndo(playerName);
+        var stack = LoadUndo(srv, playerName);
         if (stack.Count == 0) return null;
         var op = stack.Pop();
         SaveUndo(playerName, stack);
@@ -1005,13 +1013,13 @@ public static class WorldTile
     /// <summary>
     /// 从 BinaryReader 读取一个 TileData 对象
     /// </summary>
-    private static TileData ReadTileData(BinaryReader reader)
+    private static TileData ReadTileData(ServerContext srv, BinaryReader reader)
     {
         var data = new TileData();
         int w = reader.ReadInt32(); int h = reader.ReadInt32();
         if (w > 0 && h > 0)
         {
-            data.Tiles = new Tile[w, h];
+            data.Tiles = new Terraria.TileData[w, h];
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                     data.Tiles[x, y] = ReadTile(reader); // 解压图格
@@ -1039,7 +1047,7 @@ public static class WorldTile
                     int stack = reader.ReadInt32();
                     byte prefix = reader.ReadByte();
                     var item = new Item();
-                    item.SetDefaults(type);
+                    item.SetDefaults(srv, type);
                     item.stack = stack;
                     item.prefix = prefix;
                     chest.item[s] = item;
@@ -1086,11 +1094,11 @@ public static class WorldTile
     /// <summary>
     /// 从当前世界获取指定矩形区域的图格、箱子、实体、标牌数据
     /// </summary>
-    private static TileData GetTileData(Rectangle rect)
+    private static TileData GetTileData(ServerContext srv, Rectangle rect)
     {
         var data = new TileData
         {
-            Tiles = new Tile[rect.Width, rect.Height],
+            Tiles = new Terraria.TileData[rect.Width, rect.Height],
             Chests = new List<Chest>(),
             EntData = new List<EntityData>(),
             Signs = new List<Sign>()
@@ -1101,12 +1109,12 @@ public static class WorldTile
             for (int y = 0; y < rect.Height; y++)
             {
                 int wx = rect.X + x, wy = rect.Y + y;
-                var tile = Main.tile[wx, wy];
-                data.Tiles[x, y] = (Tile)(tile?.Clone() ?? new Tile());
+                var tile = srv.Main.tile[wx, wy];
+                data.Tiles[x, y] = tile;
             }
 
         // 复制箱子（只要箱子覆盖的区域与矩形有交集）
-        foreach (var c in Main.chest)
+        foreach (var c in srv.Main.chest)
         {
             if (c == null) continue;
             if (rect.Contains(c.x, c.y) || rect.Contains(c.x + 1, c.y) || rect.Contains(c.x, c.y + 1) || rect.Contains(c.x + 1, c.y + 1))
@@ -1114,7 +1122,7 @@ public static class WorldTile
         }
 
         // 复制实体
-        foreach (var kv in TileEntity.ByPosition)
+        foreach (var kv in srv.TileEntity.ByPosition)
         {
             var pos = kv.Key;
             if (rect.Contains(pos.X, pos.Y))
@@ -1122,7 +1130,7 @@ public static class WorldTile
         }
 
         // 复制标牌
-        foreach (var s in Main.sign)
+        foreach (var s in srv.Main.sign)
             if (s != null && rect.Contains(s.x, s.y))
                 data.Signs.Add(CloneSign(s, 0, 0)); // 使用辅助方法
 
@@ -1397,7 +1405,7 @@ public static class WorldTile
     #endregion
 
     #region 区域编辑实现
-    private static void ExecuteEdit(Rectangle rect, int op, int a1, int a2, int a3, int dir, int toolMode)
+    private static void ExecuteEdit(ServerContext srv, Rectangle rect, int op, int a1, int a2, int a3, int dir, int toolMode)
     {
         // 对于 op == 13，需要先扫描区域
         if (op == 13)
@@ -1406,14 +1414,14 @@ public static class WorldTile
             // 扫描
             for (int x = rect.X; x < rect.Right && !hasInactive; x++)
                 for (int y = rect.Y; y < rect.Bottom && !hasInactive; y++)
-                    hasInactive = Main.tile[x, y]?.inActive() == true;
+                    hasInactive = srv.Main.tile[x, y].inActive();
             // 统一设置
             for (int x = rect.X; x < rect.Right; x++)
                 for (int y = rect.Y; y < rect.Bottom; y++)
-                    if (Main.tile[x, y] is Tile t)
                     {
+                        ref var t = ref srv.Main.tile[x, y];
                         t.inActive(!hasInactive);
-                        NetMessage.SendTileSquare(-1, x, y);
+                        srv.NetMessage.SendTileSquare(-1, x, y);
                     }
             return;
         }
@@ -1422,72 +1430,72 @@ public static class WorldTile
         for (int x = rect.X; x < rect.Right; x++)
             for (int y = rect.Y; y < rect.Bottom; y++)
             {
-                var tile = Main.tile[x, y];
+                ref var tile = ref srv.Main.tile[x, y];
                 if (tile == null) continue;
 
                 switch (op)
                 {
                     case 1: tile.Clear(TileDataType.Tile); break;
-                    case 2: if (!WorldGen.SolidTile(tile)) { WorldGen.PlaceTile(x, y, a1, mute: true, style: a2); SetDire(tile, dir); } break;
-                    case 3: WorldGen.ReplaceTile(x, y, (ushort)a1, a2); SetDire(tile, dir); break;
-                    case 4: tile.Clear(TileDataType.Tile); WorldGen.PlaceTile(x, y, a1, mute: true, style: a2); SetDire(tile, dir); break;
-                    case 5: if (a2 == 1) WorldGen.paintTile(x, y, (byte)a1); else WorldGen.paintCoatTile(x, y, (byte)a1); break;
-                    case 6: WorldGen.KillWall(x, y, false); break;
-                    case 7: if (tile.wall == 0) WorldGen.PlaceWall(x, y, a1); break;
-                    case 8: WorldGen.ReplaceWall(x, y, (ushort)a1); break;
-                    case 9: WorldGen.KillWall(x, y, false); WorldGen.PlaceWall(x, y, a1); break;
-                    case 10:if (a2 == 1) WorldGen.paintWall(x, y, (byte)a1); else WorldGen.paintCoatWall(x, y, (byte)a1);break;
+                    case 2: if (!srv.WorldGen.SolidTile(tile)) { srv.WorldGen.PlaceTile(x, y, a1, mute: true, style: a2); SetDire(ref tile, dir); } break;
+                    case 3: srv.WorldGen.ReplaceTile(x, y, (ushort)a1, a2); SetDire(ref tile, dir); break;
+                    case 4: tile.Clear(TileDataType.Tile); srv.WorldGen.PlaceTile(x, y, a1, mute: true, style: a2); SetDire(ref tile, dir); break;
+                    case 5: if (a2 == 1) srv.WorldGen.paintTile(x, y, (byte)a1); else srv.WorldGen.paintCoatTile(x, y, (byte)a1); break;
+                    case 6: srv.WorldGen.KillWall(x, y, false); break;
+                    case 7: if (tile.wall == 0) srv.WorldGen.PlaceWall(x, y, a1); break;
+                    case 8: srv.WorldGen.ReplaceWall(x, y, (ushort)a1); break;
+                    case 9: srv.WorldGen.KillWall(x, y, false); srv.WorldGen.PlaceWall(x, y, a1); break;
+                    case 10:if (a2 == 1) srv.WorldGen.paintWall(x, y, (byte)a1); else srv.WorldGen.paintCoatWall(x, y, (byte)a1);break;
                     case 11:
-                        WorldGen.paintTile(x, y, 0, broadCast: true, paintEffects: true);
-                        WorldGen.paintWall(x, y, 0, broadCast: true, paintEffects: true);
-                        WorldGen.paintCoatTile(x, y, 0, broadcast: true, coatingEffects: true);
-                        WorldGen.paintCoatWall(x, y, 0, broadcast: true, coatingEffects: true);
+                        srv.WorldGen.paintTile(x, y, 0, broadCast: true, paintEffects: true);
+                        srv.WorldGen.paintWall(x, y, 0, broadCast: true, paintEffects: true);
+                        srv.WorldGen.paintCoatTile(x, y, 0, broadcast: true, coatingEffects: true);
+                        srv.WorldGen.paintCoatWall(x, y, 0, broadcast: true, coatingEffects: true);
                         break;
                     case 12: // 涂装所有
-                        if (a2 == 1) { WorldGen.paintTile(x, y, (byte)a1); WorldGen.paintWall(x, y, (byte)a1); }
-                        else { WorldGen.paintCoatTile(x, y, (byte)a1); WorldGen.paintCoatWall(x, y, (byte)a1); }
+                        if (a2 == 1) { srv.WorldGen.paintTile(x, y, (byte)a1); srv.WorldGen.paintWall(x, y, (byte)a1); }
+                        else { srv.WorldGen.paintCoatTile(x, y, (byte)a1); srv.WorldGen.paintCoatWall(x, y, (byte)a1); }
                         break;
                     case 14: // 清理液体
-                        WorldGen.EmptyLiquid(x, y);
+                        srv.WorldGen.EmptyLiquid(x, y);
                         break;
                     case 15: // 放水
-                        ClearEverything(x, y); tile.liquid = byte.MaxValue; tile.liquidType(0);
+                        ClearEverything(srv, x, y); tile.liquid = byte.MaxValue; tile.liquidType(0);
                         break;
                     case 16: // 放岩浆
-                        ClearEverything(x, y); tile.liquid = byte.MaxValue; tile.liquidType(1);
+                        ClearEverything(srv, x, y); tile.liquid = byte.MaxValue; tile.liquidType(1);
                         break;
                     case 17: // 放蜂蜜
-                        ClearEverything(x, y); tile.liquid = byte.MaxValue; tile.liquidType(2);
+                        ClearEverything(srv, x, y); tile.liquid = byte.MaxValue; tile.liquidType(2);
                         break;
                     case 18: // 放微光
-                        ClearEverything(x, y); tile.liquid = byte.MaxValue; tile.liquidType(3);
+                        ClearEverything(srv, x, y); tile.liquid = byte.MaxValue; tile.liquidType(3);
                         break;
                     case 19: // 电路修改
                         bool isPlace = toolMode >= 1 && toolMode <= 31;
-                        SetWire(x, y, toolMode, isPlace);
+                        SetWire(srv, x, y, toolMode, isPlace);
                         break;
                     case 20: // 斜坡
-                        if (a1 == 1 || a1 == 2) WorldGen.SlopeTile(x, y, a1);
+                        if (a1 == 1 || a1 == 2) srv.WorldGen.SlopeTile(x, y, a1);
                         break;
                     case 21: // 半砖
-                        if (a1 == 3 || a1 == 4) WorldGen.SlopeTile(x, y, a1);
+                        if (a1 == 3 || a1 == 4) srv.WorldGen.SlopeTile(x, y, a1);
                         break;
                     case 22: // 全砖
                         tile.Clear(TileDataType.Slope);
                         break;
                     case 23: // 清理所有
-                        ClearEverything(x, y);
+                        ClearEverything(srv, x, y);
                         break;
                 }
-                NetMessage.SendTileSquare(-1, x, y);
+                srv.NetMessage.SendTileSquare(-1, x, y);
             }
     }
     #endregion
 
     #region 设置方块朝向
-    private static void SetDire(Terraria.TileData tile, int dir)
+    private static void SetDire(ref Terraria.TileData tile, int dir)
     {
-        if (tile == null || !tile.active()) return;
+        if (!tile.active()) return;
 
         // 单格物品（frameX 为 -1）直接翻转
         if (dir == 1) // 右朝向
@@ -1503,7 +1511,7 @@ public static class WorldTile
     #endregion
 
     #region 根据精密线控模式自动设置电线与制动器状态
-    private static void SetWire(int x, int y, int toolMode, bool isPlace)
+    private static void SetWire(ServerContext srv, int x, int y, int toolMode, bool isPlace)
     {
         // 清理模式编号范围 33~63，对应放置模式编号 1~31 加上偏移 32
         int mode = toolMode;
@@ -1517,38 +1525,38 @@ public static class WorldTile
         {
             if ((mode & 1) != 0) // 红
             {
-                if (isPlace) WorldGen.PlaceWire(x, y);
-                else WorldGen.KillWire(x, y);
+                if (isPlace) srv.WorldGen.PlaceWire(x, y);
+                else srv.WorldGen.KillWire(x, y);
             }
             if ((mode & 2) != 0) // 绿
             {
-                if (isPlace) WorldGen.PlaceWire2(x, y);
-                else WorldGen.KillWire2(x, y);
+                if (isPlace) srv.WorldGen.PlaceWire2(x, y);
+                else srv.WorldGen.KillWire2(x, y);
             }
             if ((mode & 4) != 0) // 蓝
             {
-                if (isPlace) WorldGen.PlaceWire3(x, y);
-                else WorldGen.KillWire3(x, y);
+                if (isPlace) srv.WorldGen.PlaceWire3(x, y);
+                else srv.WorldGen.KillWire3(x, y);
             }
             if ((mode & 8) != 0) // 黄
             {
-                if (isPlace) WorldGen.PlaceWire4(x, y);
-                else WorldGen.KillWire4(x, y);
+                if (isPlace) srv.WorldGen.PlaceWire4(x, y);
+                else srv.WorldGen.KillWire4(x, y);
             }
             if ((mode & 16) != 0) // 制动器
             {
-                if (isPlace) WorldGen.PlaceActuator(x, y);
-                else WorldGen.KillActuator(x, y);
+                if (isPlace) srv.WorldGen.PlaceActuator(x, y);
+                else srv.WorldGen.KillActuator(x, y);
             }
         }
     } 
     #endregion
 
     #region 清理一切方法
-    public static void ClearEverything(int x, int y)
+    public static void ClearEverything(ServerContext srv, int x, int y)
     {
-        Main.tile[x, y].ClearEverything();
-        NetMessage.SendTileSquare(-1, x, y, TileChangeType.None);
+        srv.Main.tile[x, y].ClearEverything();
+        srv.NetMessage.SendTileSquare(-1, x, y, TileChangeType.None);
     }
     #endregion
 }

@@ -6,7 +6,7 @@ using UnifierTSL.Plugins;
 
 namespace CGive;
 
-[PluginMetadata("CGive", "1.0.1.1", "Leader, 肝帝熙恩", "离线 give / 登录补发")]
+[PluginMetadata("CGive", "1.0.1.2", "Leader, 肝帝熙恩", "离线 give / 登录补发 / 固定 SQLite")]
 public sealed class CGivePlugin : BasePlugin
 {
     private Command? _command;
@@ -26,7 +26,7 @@ public sealed class CGivePlugin : BasePlugin
         Commands.ChatCommands.Add(_command);
         PlayerHooks.PlayerPostLogin += OnPlayerPostLogin;
 
-        TShock.Log.Info("[CGive] UnifierTSL 版已加载。");
+        TShock.Log.Info("[CGive] UnifierTSL 1.0.1.2 已加载：固定使用 config/TShockAPI/CGive.sqlite，不跟随 MySQL。");
         return Task.CompletedTask;
     }
 

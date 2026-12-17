@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="UnifierTSL" HintPath="$(UtslReferenceDir)/UnifierTSL.dll" Private="false" />
-    <Reference Include="TShockAPI" HintPath="$(UtslReferenceDir)/TShockAPI.dll" Private="false" />
+    <Reference Include="TShockAPI" HintPath="$(TShockReferenceDir)/TShockAPI.dll" Private="false" />
     <Reference Include="OTAPI" HintPath="$(UtslReferenceDir)/OTAPI.dll" Private="false" />
     <Reference Include="OTAPI.Runtime" HintPath="$(UtslReferenceDir)/OTAPI.Runtime.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(UtslReferenceDir)/Newtonsoft.Json.dll" Private="false" />

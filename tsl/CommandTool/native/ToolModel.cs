@@ -73,6 +73,7 @@ public sealed class ToolAction
 {
     [JsonProperty("类型"), JsonPropertyName("类型")] public string Kind { get; set; } = "指令";
     [JsonProperty("指令"), JsonPropertyName("指令")] public string Command { get; set; } = "";
+    [JsonProperty("回复触发玩家"), JsonPropertyName("回复触发玩家")] public bool ReplyToPlayer { get; set; }
     [JsonProperty("以管理员身份执行"), JsonPropertyName("以管理员身份执行")] public bool AsAdmin { get; set; }
     [JsonProperty("临时权限"), JsonPropertyName("临时权限")] public string GrantPermission { get; set; } = "";
     [JsonProperty("限定用户组"), JsonPropertyName("限定用户组")] public string RequireGroup { get; set; } = "";

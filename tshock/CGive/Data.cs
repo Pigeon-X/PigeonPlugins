@@ -1,44 +1,95 @@
-﻿using System.Data;
 using Microsoft.Data.Sqlite;
-using MySql.Data.MySqlClient;
 using TShockAPI;
-using TShockAPI.DB;
 
 namespace CGive;
 
-public class Data
+public static class Data
 {
-    private static IDbConnection? _db;
+    private static string _connectionString = string.Empty;
 
     public static void Init()
     {
-        // CGive 使用独立 SQLite 存储，不跟随 TShock 的 MySQL 连接。
-        _db = new SqliteConnection("Data Source=" + Path.Combine(TShock.SavePath, "CGive.sqlite"));
+        var dbPath = Path.Combine(TShock.SavePath, "CGive.sqlite");
+        _connectionString = "Data Source=" + dbPath;
 
-        var cgiveTable = new SqlTable("CGive",
-            new SqlColumn("id", MySqlDbType.Int32) { Primary = true, AutoIncrement = true },
-            new SqlColumn("executer", MySqlDbType.Text),
-            new SqlColumn("cmd", MySqlDbType.Text),
-            new SqlColumn("who", MySqlDbType.Text)
-        );
-
-        var givenTable = new SqlTable("Given",
-            new SqlColumn("name", MySqlDbType.Text),
-            new SqlColumn("id", MySqlDbType.Int32)
-        );
-
-        var creator = new SqlTableCreator(_db, _db.GetSqlQueryBuilder());
-        creator.EnsureTableStructure(cgiveTable);
-        creator.EnsureTableStructure(givenTable);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+CREATE TABLE IF NOT EXISTS CGive (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    executer TEXT,
+    cmd TEXT,
+    who TEXT
+);
+CREATE TABLE IF NOT EXISTS Given (
+    name TEXT,
+    id INTEGER
+);";
+        cmd.ExecuteNonQuery();
     }
 
-    public static void Command(string cmd, params object[] args)
+    public static void Command(string sql, params object[] args)
     {
-        _db!.Query(cmd, args);
+        using var conn = Open();
+        using var cmd = CreateCommand(conn, sql, args);
+        cmd.ExecuteNonQuery();
     }
 
-    public static QueryResult QueryReader(string query, params object[] args)
+    public static QueryResult QueryReader(string sql, params object[] args)
     {
-        return _db!.QueryReader(query, args);
+        var conn = Open();
+        try
+        {
+            var cmd = CreateCommand(conn, sql, args);
+            var reader = cmd.ExecuteReader();
+            return new QueryResult(conn, cmd, reader);
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
+    }
+
+    private static SqliteConnection Open()
+    {
+        if (string.IsNullOrWhiteSpace(_connectionString))
+            throw new InvalidOperationException("[CGive] 数据库尚未初始化。");
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        return conn;
+    }
+
+    private static SqliteCommand CreateCommand(SqliteConnection conn, string sql, object[] args)
+    {
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        for (var i = 0; i < args.Length; i++)
+            cmd.Parameters.AddWithValue("@" + i, args[i] ?? DBNull.Value);
+        return cmd;
+    }
+}
+
+public sealed class QueryResult : IDisposable
+{
+    private readonly SqliteConnection _connection;
+    private readonly SqliteCommand _command;
+
+    public SqliteDataReader Reader { get; }
+
+    internal QueryResult(SqliteConnection connection, SqliteCommand command, SqliteDataReader reader)
+    {
+        _connection = connection;
+        _command = command;
+        Reader = reader;
+    }
+
+    public bool Read() => Reader.Read();
+
+    public void Dispose()
+    {
+        Reader.Dispose();
+        _command.Dispose();
+        _connection.Dispose();
     }
 }

@@ -6,11 +6,17 @@ using TShockAPI;
 using TShockAPI.DB;
 using static FixTools.FixTools;
 using static FixTools.Utils;
+using UnifierTSL;
+using UnifierTSL.Servers;
 
 namespace FixTools;
 
 public class ReaderPlayer
 {
+
+    /// <summary>兼容寻址：取首个运行中的服务器上下文</summary>
+    private static ServerContext Root => UnifiedServerCoordinator.Servers.FirstOrDefault(s => s != null && s.IsRunning)!;
+
     public static readonly string ReaderDir = Path.Combine(MainPath, "导入存档"); // 导入角色路径
 
     #region 通过plr的文件索引导入存档给对应玩家,如果指定名字则导入给指定玩家
@@ -204,7 +210,7 @@ public class ReaderPlayer
     #region 把存档复制到数据库（如果没有对应的数据则创建账号）
     private static void ReadCopy(string path, string? name = null, TSPlayer? plr2 = null)
     {
-        PlayerFileData data = Player.LoadPlayer(path, false);
+        PlayerFileData data = Root.Player.LoadPlayer(path, false);
         if (!string.IsNullOrEmpty(name))
         {
             data.Player.name = name;
@@ -304,7 +310,7 @@ public class ReaderPlayer
         }
 
         // 自动注册流程（适配Caibot）
-        if (!ServerApi.Plugins.Any(p => p.Plugin.Name == "CaiBotLitePlugin"))
+        if (!UnifierApi.PluginHosts.RegisteredPluginHosts.SelectMany(h => h.Plugins).Any(p => p.Name == "CaiBotLitePlugin"))
         {
             // 如果开启随机密码则应用随机,否则使用默认密码
             string RandPass = GetRandPass();

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Xna.Framework;
 using TShockAPI;
@@ -230,7 +230,7 @@ internal static class TeamData
                 if (Config.TeamDeathPun && p != plr && !p.Dead && !p.HasPermission(Prem))
                 {
                     p.KillPlayer();
-                    CompatHooks.AllTargets.SendData(PacketTypes.DeadPlayer, "", p.Index);
+                    CompatHooks.AllTargets.SendData(TrProtocol.MessageID.DeadPlayer, "", p.Index);
                 }
             }
             else if (Config.TeamItemPun && !other.Contains(p.Index))

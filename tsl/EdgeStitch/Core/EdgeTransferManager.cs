@@ -1,0 +1,255 @@
+using System.Collections.Concurrent;
+using EdgeStitch.Config;
+using Microsoft.Xna.Framework;
+using Terraria;
+using Terraria.Localization;
+using Terraria.Net.Sockets;
+using TrProtocol.NetPackets;
+using TShockAPI;
+using UnifierTSL;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
+using UnifierTSL.Servers;
+
+namespace EdgeStitch.Core;
+
+/// <summary>Boundary-only transport. Grounded players prefer a nearby floor. Never mutate spawn or terrain.</summary>
+public sealed class EdgeTransferManager
+{
+    const float TilePx = 16;
+    sealed class PendingTransfer
+    {
+        public ServerContext Source = null!, Target = null!;
+        public Player Owner = null!;
+        public TSPlayer OwnerTS = null!;
+        public ISocket Socket = null!;
+        public Vector2 Position, Velocity;
+        public long IssuedAt, LastLandingAt;
+        public volatile bool NativeComplete, SpawnProcessed, Landed, ClientArrived;
+        public int LandingAttempts;
+    }
+    sealed record MotionSample(Player Owner, ISocket Socket, Vector2 Velocity, long At);
+    readonly ConcurrentDictionary<int, PendingTransfer> _pending = new();
+    readonly ConcurrentDictionary<int, long> _cooldown = new();
+    readonly ConcurrentDictionary<int, MotionSample> _motion = new();
+    readonly ConcurrentDictionary<string, long> _lastWarn = new();
+    public EdgeStitchConfig Config { get; set; } = new();
+
+    public void OnPostUpdate(ServerContext server)
+    {
+        ProcessPending(server);
+        if (!Config.Enabled || Config.WorldChain.Count < 2) return;
+        int index = Config.WorldChain.FindIndex(n => string.Equals(n, server.Name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+        long now = Environment.TickCount64;
+        var edges = Config.Resolve(server.Name);
+        int left = Math.Max(40, edges?.West ?? Config.EdgeBandTiles);
+        int right = Math.Min(server.Main.maxTilesX - 40, edges?.East ?? server.Main.maxTilesX - Config.EdgeBandTiles);
+        for (int who = 0; who < server.Main.player.Length && who < UnifiedServerCoordinator.globalClients.Length; who++)
+        {
+            Player? player = server.Main.player[who];
+            if (player is null || !player.active || player.dead || player.ghost ||
+                UnifiedServerCoordinator.GetClientCurrentlyServer((byte)who) != server) continue;
+            var socket = UnifiedServerCoordinator.globalClients[who].Socket;
+            var ts = who < TShock.Players.Length ? TShock.Players[who] : null;
+            if (socket == null || ts == null) continue;
+            _motion.TryGetValue(who, out var previous);
+            if (previous != null && (!ReferenceEquals(previous.Owner, player) || !ReferenceEquals(previous.Socket, socket))) previous = null;
+            if (Math.Abs(player.velocity.X) > .01f) _motion[who] = new(player, socket, player.velocity, now);
+            if (_pending.ContainsKey(who) || (_cooldown.TryGetValue(who, out long until) && now < until)) continue;
+            bool pushingEast = !Config.RequireOutwardVelocity || player.velocity.X > .01f || player.controlRight;
+            bool pushingWest = !Config.RequireOutwardVelocity || player.velocity.X < -.01f || player.controlLeft;
+            bool east;
+            if (pushingEast && SeamMotion.Touches(player.position.X, player.width, right, true)) east = true;
+            else if (pushingWest && SeamMotion.Touches(player.position.X, player.width, left, false)) east = false;
+            else continue;
+            ServerContext? target = ResolveNeighbor(index + (east ? 1 : -1));
+            if (target == null || ReferenceEquals(target, server)) continue;
+            if (target.Main.maxTilesX != server.Main.maxTilesX || target.Main.maxTilesY != server.Main.maxTilesY)
+            { Warn(server.Name + "->" + target.Name, "世界尺寸不同，已拒绝接缝换乘。"); continue; }
+            var targetEdges = Config.Resolve(target.Name);
+            int targetEdge = east ? Math.Max(40, targetEdges?.West ?? Config.EdgeBandTiles) :
+                Math.Min(target.Main.maxTilesX - 40, targetEdges?.East ?? target.Main.maxTilesX - Config.EdgeBandTiles);
+            Vector2 At(int inset, float y) => SeamMotion.Position(east, targetEdge, player.width, y, inset);
+            bool grounded = Math.Abs(player.velocity.Y) < .01f &&
+                HasFloor(server, player.position, player.width, player.height);
+            var spot = LandingSearch.Choose(player.position.Y, player.height, Config.LandingInsetTiles,
+                grounded, Config.GroundSearchTiles,
+                (inset, y) => IsPositionClear(target, At(inset, y), player.width, player.height),
+                (inset, y) => HasFloor(target, At(inset, y), player.width, player.height));
+            var destination = At(spot.Inset, spot.Y);
+            if (!IsPositionInBounds(target, destination, player.width, player.height)) continue;
+            if (!IsPositionClear(target, destination, player.width, player.height))
+                Warn(server.Name + "->" + target.Name + ":sameY-solid", "附近无可用落点，保持原高度换乘，不修改方块。");
+            var velocity = SeamMotion.Velocity(player.velocity, previous?.Velocity ?? player.velocity, east,
+                previous == null ? long.MaxValue : now - previous.At, east ? player.controlRight : player.controlLeft);
+            var operation = new PendingTransfer { Source = server, Target = target, Owner = player, OwnerTS = ts, Socket = socket,
+                Position = destination, Velocity = velocity, IssuedAt = now };
+            if (!_pending.TryAdd(who, operation)) continue;
+            try
+            {
+                // Retain native PreServerTransfer and target admission checks. Never bypass.
+                UnifiedServerCoordinator.TransferPlayerToServer((byte)who, target, ignoreChecks: false);
+                if (UnifiedServerCoordinator.GetClientCurrentlyServer((byte)who) != target) { Remove(who, operation); continue; }
+                _cooldown[who] = now + Math.Clamp(Config.CooldownMs, 0, 500);
+                if (Config.TransferLog) TShock.Log.Info($"[EdgeStitch][ISSUE] {player.name} {server.Name}→{target.Name} " +
+                    $"xy={destination.X / 16:F2},{destination.Y / 16:F2} velocity={velocity.X:F2},{velocity.Y:F2}; wait=spawn-processed");
+            }
+            catch { Remove(who, operation); throw; }
+        }
+    }
+    static bool Owns(int who, PendingTransfer p, ServerContext server) =>
+        who >= 0 && who < UnifiedServerCoordinator.globalClients.Length && who < TShock.Players.Length &&
+        ReferenceEquals(UnifiedServerCoordinator.globalClients[who].Socket, p.Socket) &&
+        ReferenceEquals(TShock.Players[who], p.OwnerTS) && ReferenceEquals(UnifiedServerCoordinator.players[who], p.Owner) &&
+        ReferenceEquals(server.Main.player[who], p.Owner) && p.Owner.active && !p.Owner.dead && !p.Owner.ghost &&
+        UnifiedServerCoordinator.globalClients[who].IsActive &&
+        UnifiedServerCoordinator.globalClients[who].Status == RemoteClient.ConnStatus.Active &&
+        ReferenceEquals(UnifiedServerCoordinator.GetClientCurrentlyServer((byte)who), server);
+    bool IsCurrent(int who, PendingTransfer p) => _pending.TryGetValue(who, out var current) && ReferenceEquals(p, current);
+    void Remove(int who, PendingTransfer p) => ((ICollection<KeyValuePair<int, PendingTransfer>>)_pending).Remove(new(who, p));
+    public void OnPostServerTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
+    {
+        var e = args.Content;
+        if (!_pending.TryGetValue(e.Who, out var p)) return;
+        if (p.NativeComplete || p.Source != e.From || p.Target != e.Server || !Owns(e.Who, p, e.Server))
+        { Remove(e.Who, p); return; } // any subsequent route change invalidates the prior operation, including ABA
+        p.NativeComplete = true;
+    }
+    public void OnSpawnPacket(ref ReceivePacketEvent<SpawnPlayer> args)
+    {
+        if (!_pending.TryGetValue(args.Who, out var p) || p.Target != args.Server) return;
+        if (args.Packet.Context != PlayerSpawnContext.SpawningIntoWorld || !Owns(args.Who, p, args.Server))
+        { Remove(args.Who, p); return; }
+        args.PacketProcessed += (in ReceivePacketEvent<SpawnPlayer> done, PacketHandleMode mode) => OnSpawnProcessed(p, in done, mode);
+    }
+    void OnSpawnProcessed(PendingTransfer p, in ReceivePacketEvent<SpawnPlayer> args, PacketHandleMode mode)
+    {
+        if (!IsCurrent(args.Who, p)) return;
+        if (mode == PacketHandleMode.Cancel || !Owns(args.Who, p, args.Server)) { Remove(args.Who, p); return; }
+        // Duplicate spawn acknowledgements must not rewind a player who is already moving.
+        p.SpawnProcessed = true;
+    }
+    public void OnPlayerControls(ref ReceivePacketEvent<PlayerControls> args)
+    {
+        if (!_pending.TryGetValue(args.Who, out var p) || p.Target != args.Server) return;
+        if (!Owns(args.Who, p, args.Server)) { Remove(args.Who, p); return; }
+        if (p.ClientArrived) return;
+        float allowed = Math.Clamp(32 + p.Velocity.Length() * 8, 32, 128);
+        if (p.Landed && Vector2.DistanceSquared(args.Packet.Position, p.Position) <= allowed * allowed)
+        { p.ClientArrived = true; Remove(args.Who, p); return; }
+        args.HandleMode = PacketHandleMode.Cancel; args.StopPropagation = true;
+    }
+    void ProcessPending(ServerContext server)
+    {
+        long now = Environment.TickCount64;
+        foreach (var row in _pending)
+        {
+            int who = row.Key; var p = row.Value;
+            if (p.Target != server) continue;
+            if (!Owns(who, p, server)) { Remove(who, p); continue; }
+            if (now - p.IssuedAt > 8000) { Warn(server.Name + who + ":timeout", "接缝握手未确认，已结束旧操作；不把完成日志当玩家成功。"); Remove(who, p); continue; }
+            if (!p.NativeComplete || !p.SpawnProcessed) continue;
+            if (!p.Landed) TryLand(server, who, p, now);
+            else if (p.ClientArrived) Remove(who, p);
+            else if (now - p.LastLandingAt > 2000)
+            { Warn(server.Name + who + ":arrival", "客户端未确认接缝新坐标，已停止保护；不连续回拉/反复清速度。"); Remove(who, p); }
+        }
+    }
+    void TryLand(ServerContext server, int who, PendingTransfer p, long now)
+    {
+        if (!IsCurrent(who, p) || !Owns(who, p, server) || p.LandingAttempts != 0) return;
+        var player = p.Owner;
+        if (!IsPositionInBounds(server, p.Position, player.width, player.height)) { Remove(who, p); return; }
+        // One target-tick landing after the actual native spawn completion. No added 25/50ms delay.
+        p.LandingAttempts++; p.LastLandingAt = now;
+        p.OwnerTS.SendTileSquareCentered((int)(p.Position.X / 16), (int)(p.Position.Y / 16), 15);
+        if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
+        server.RemoteClient.CheckSection(who, p.Position, 1);
+        if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
+        player.Teleport(server, p.Position, 6, 0);
+        if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
+        // Native Teleport catches its own effect errors. Honor the chosen landing
+        // even if an optional native teleport effect returned early.
+        player.position = p.Position;
+        player.velocity = p.Velocity; // restore AFTER native Teleport zeroes velocity
+        player.fallStart = player.fallStart2 = (int)(p.Position.Y / 16);
+        player.grappling[0] = -1; player.grapCount = 0; player.pulley = false;
+        server.NetMessage.SendData(65, -1, -1, NetworkText.Empty, 0, player.whoAmI, p.Position.X, p.Position.Y, 6, 0, 0);
+        if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
+        server.NetMessage.SendData(13, -1, -1, NetworkText.Empty, who);
+        p.OwnerTS.LastNetPosition = player.position; p.Landed = true;
+        if (Config.TransferLog) TShock.Log.Info($"[EdgeStitch][LAND] {player.name} {server.Name} " +
+            $"xy={p.Position.X / 16:F2},{p.Position.Y / 16:F2} velocity={player.velocity.X:F2},{player.velocity.Y:F2} " +
+            $"elapsed={now - p.IssuedAt}ms; client-confirmation=pending");
+    }
+    static bool HasFloor(ServerContext server, Vector2 position, int width, int height)
+    {
+        if (!IsPositionInBounds(server, position, width, height)) return false;
+        float feet = position.Y + height;
+        int row = (int)MathF.Round(feet / 16f);
+        if (MathF.Abs(feet - row * 16f) > 1f) return false;
+        int left = (int)(position.X / 16), right = (int)((position.X + width - .01f) / 16);
+        for (int x = left; x <= right; x++)
+        {
+            var tile = server.Main.tile[x, row];
+            if (!tile.active() || tile.inActive() || tile.halfBrick() || tile.slope() != 0) continue;
+            bool platform = tile.type < Main.tileSolidTop.Length && Main.tileSolidTop[tile.type];
+            if (platform ? tile.frameY == 0 : tile.type < server.Main.tileSolid.Length && server.Main.tileSolid[tile.type])
+                return true;
+        }
+        return false;
+    }
+
+    public static bool IsPositionInBounds(ServerContext server, Vector2 position, int width, int height) =>
+        float.IsFinite(position.X) && float.IsFinite(position.Y) && width > 0 && height > 0 && server.Main.tile != null &&
+        position.X >= 40 * 16 && position.X + width <= (server.Main.maxTilesX - 40) * 16 &&
+        position.Y >= 32 && position.Y + height < (server.Main.maxTilesY - 2) * 16;
+    public static bool IsPositionClear(ServerContext server, Vector2 position, int width, int height)
+    {
+        if (!IsPositionInBounds(server, position, width, height)) return false;
+        int left = (int)Math.Floor(position.X / 16), right = (int)Math.Floor((position.X + width - .01f) / 16);
+        int top = (int)Math.Floor(position.Y / 16), bottom = (int)Math.Floor((position.Y + height - .01f) / 16);
+        for (int x = left; x <= right; x++) for (int y = top; y <= bottom; y++)
+        {
+            var t = server.Main.tile[x, y];
+            if (t.active() && !t.inActive() && t.type < server.Main.tileSolid.Length && server.Main.tileSolid[t.type] && !Main.tileSolidTop[t.type]) return false;
+        }
+        return true; // flight and swimming are valid; never force a floor or a different Y
+    }
+    public void ClearPlayer(int who)
+    {
+        if (_pending.TryGetValue(who, out var p) && Owns(who, p, p.Target)) return;
+        _pending.TryRemove(who, out _); _cooldown.TryRemove(who, out _); _motion.TryRemove(who, out _);
+    }
+    ServerContext? ResolveNeighbor(int index)
+    {
+        var chain = Config.WorldChain;
+        if (Config.Loop) index = (index % chain.Count + chain.Count) % chain.Count;
+        if (index < 0 || index >= chain.Count) return null;
+        return UnifiedServerCoordinator.Servers.FirstOrDefault(s => s.IsRunning && string.Equals(s.Name, chain[index], StringComparison.OrdinalIgnoreCase));
+    }
+    void Warn(string key, string message)
+    {
+        long now = Environment.TickCount64;
+        if (_lastWarn.TryGetValue(key, out long last) && now - last < 10000) return;
+        _lastWarn[key] = now; TShock.Log.Warning("[EdgeStitch] " + message);
+    }
+    public List<string> Describe() => [
+        "世界链: " + string.Join(" — ", Config.WorldChain),
+        $"启用={Config.Enabled} · 活动边界接触触发 · 对侧内缩{Math.Clamp(Config.LandingInsetTiles, 1, 2)}格 · 同Y/惯性保留",
+        $"地面优先，上下各查 {Math.Clamp(Config.GroundSearchTiles, 10, 20)} 格，空中或无落点保持原高度",
+        "等待原生spawn完成→目标tick单次落点→客户端位置确认；不承诺零延迟",
+        .. Config.WorldChain.Select(n => { var s = UnifiedServerCoordinator.Servers.FirstOrDefault(w => w.Name == n && w.IsRunning); return n + (s == null ? "：未运行" : $"：{s.Main.maxTilesX}×{s.Main.maxTilesY}"); })
+    ];
+    public List<string> Validate(bool includeRuntime = true)
+    {
+        List<string> warnings = [];
+        if (Config.WorldChain.Count < 2 || Config.WorldChain.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Config.WorldChain.Count) warnings.Add("世界链不足或存在重复名称。");
+        if (Config.TriggerMarginTiles != 0) warnings.Add("本版固定接触触发，旧提前触发余量不再应用。");
+        if (Config.LandingInsetTiles is < 1 or > 2) warnings.Add("落点内缩限定为1–2格。");
+        if (includeRuntime) foreach (var n in Config.WorldChain)
+            if (!UnifiedServerCoordinator.Servers.Any(w => w.IsRunning && string.Equals(w.Name, n, StringComparison.OrdinalIgnoreCase))) warnings.Add(n + " 未运行。");
+        return warnings;
+    }
+}

@@ -3,6 +3,17 @@ using Newtonsoft.Json;
 using System.Reflection;
 using UnifierTSL;
 
+// Configuration-only probes intentionally avoid initializing game hooks or starting a server.
+if(args.Contains("--configuration-only",StringComparer.Ordinal))
+{
+    // Only supply lexical command prefixes. Do not initialize TShock.SampleServer or game hooks.
+    using var commandPrefix=new MonoMod.RuntimeDetour.Hook(typeof(TShockAPI.Commands).GetProperty("Specifier")!.GetMethod!,
+        (Func<Func<string>,string>)(_=>"/"));
+    using var silentPrefix=new MonoMod.RuntimeDetour.Hook(typeof(TShockAPI.Commands).GetProperty("SilentSpecifier")!.GetMethod!,
+        (Func<Func<string>,string>)(_=>"."));
+    return ConfigurationCompatibilityChecks.Run();
+}
+
 var surface=new FixtureConsole();
 typeof(UnifierApi).Assembly.GetType("UnifierTSL.Surface.Hosting.LauncherSurfaceConsole")!
     .GetMethod("Initialize",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!.Invoke(null,[surface]);
@@ -28,6 +39,7 @@ void Check(string name,bool ok)
 try {ToolMigrationTests.RunAll();Check("旧中英文配置迁移完整断言组",true);}
 catch(Exception e){Check("旧中英文配置迁移完整断言组",false);Console.Error.WriteLine(e);}
 CoreModelChecks.Run(Check);
+await ConfigurationDeletionChecks.Run(Check);
 await SilenceChecks.Run(Check);
 RuntimeChecks.Run(Check);
 

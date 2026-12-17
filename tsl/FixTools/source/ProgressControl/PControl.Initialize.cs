@@ -533,22 +533,22 @@ internal partial class PControl : TerrariaPlugin
                     };
 
                     //自动生成地图还是挑选备用地图
-                    if (config.ExpectedUsageWorldFileNameForAotuReset.Count > 0 && ExistWorldNamePlus(config.ExpectedUsageWorldFileNameForAotuReset.First(), out var world) && !(world == Main.worldName && config.DeleteWorldForReset))
+                    if (config.ExpectedUsageWorldFileNameForAotuReset.Count > 0 && ExistWorldNamePlus(config.ExpectedUsageWorldFileNameForAotuReset.First(), out var world) && !(world == Root.Main.worldName && config.DeleteWorldForReset))
                     {
-                        mess_reset += GetString($"使用提供的地图：{world}，最多在线人数：{Main.maxNetPlayers}，端口：{Netplay.ListenPort}，是否重置玩家数据：{config.ResetTSCharacter}，服务器密码：{Netplay.ServerPassword}，自动删图：{config.DeleteWorldForReset}");
+                        mess_reset += GetString($"使用提供的地图：{world}，最多在线人数：{Root.Main.maxNetPlayers}，端口：{TShock.Config.GlobalSettings.ServerPort}，是否重置玩家数据：{config.ResetTSCharacter}，服务器密码：{TShock.Config.GlobalSettings.ServerPassword}，自动删图：{config.DeleteWorldForReset}");
                     }
                     else
                     {
                         var temp = config.ExpectedUsageWorldFileNameForAotuReset.Count > 0
                             ? !config.DeleteWorldForReset
                                 ? config.AddNumberFile(CorrectFileName(config.ExpectedUsageWorldFileNameForAotuReset.First()))
-                                : config.AddNumberFile(CorrectFileName(config.ExpectedUsageWorldFileNameForAotuReset.First()), Main.worldName)
+                                : config.AddNumberFile(CorrectFileName(config.ExpectedUsageWorldFileNameForAotuReset.First()), Root.Main.worldName)
                             : !config.DeleteWorldForReset
                                 ? config.AddNumberFile(CorrectFileName(config.WorldNameForAfterReset))
-                                : config.AddNumberFile(CorrectFileName(config.WorldNameForAfterReset), Main.worldName);
+                                : config.AddNumberFile(CorrectFileName(config.WorldNameForAfterReset), Root.Main.worldName);
                         mess_reset +=
                             GetString($"生成地图名称：{temp}，地图大小：{size}，模式：{mode}，种子：{(string.IsNullOrWhiteSpace(config.WorldSeedForAfterReset) ? "随机" : config.WorldSeedForAfterReset)}") +
-                            GetString($"，端口：{Netplay.ListenPort}，服务器密码：{(string.IsNullOrWhiteSpace(Netplay.ServerPassword) ? "无" : Netplay.ServerPassword)}，是否重置玩家数据：{config.ResetTSCharacter}，自动删图：{config.DeleteWorldForReset}");
+                            GetString($"，端口：{TShock.Config.GlobalSettings.ServerPort}，服务器密码：{(string.IsNullOrWhiteSpace(TShock.Config.GlobalSettings.ServerPassword) ? "无" : TShock.Config.GlobalSettings.ServerPassword)}，是否重置玩家数据：{config.ResetTSCharacter}，自动删图：{config.DeleteWorldForReset}");
                     }
                     #endregion
 
@@ -572,13 +572,13 @@ internal partial class PControl : TerrariaPlugin
                     }
 
                     mess_reload += GetString("地图名称：{0}，最多在线人数：{1}，端口：{2}，服务器密码：{3}",
-                        Main.worldName,
-                        Main.maxNetPlayers,
-                        Netplay.ListenPort,
-                        string.IsNullOrWhiteSpace(Netplay.ServerPassword) 
-                            ? GetString("无") 
-                            : Netplay.ServerPassword);
-                    
+                        Root.Main.worldName,
+                        Root.Main.maxNetPlayers,
+                        TShock.Config.GlobalSettings.ServerPort,
+                        string.IsNullOrWhiteSpace(TShock.Config.GlobalSettings.ServerPassword)
+                            ? GetString("无")
+                            : TShock.Config.GlobalSettings.ServerPassword);
+
                     #endregion
 
 
@@ -2132,7 +2132,7 @@ internal partial class PControl : TerrariaPlugin
     /// <param name = "args" ></ param >
     private void NPCAIUpdate(NpcAiUpdateEventArgs args)
     {
-        if (!config.OpenAutoControlProgressLock || args == null || args.Npc == null || !args.Npc.active || Main.time % 2 != 0)
+        if (!config.OpenAutoControlProgressLock || args == null || args.Npc == null || !args.Npc.active || Root.Main.time % 2 != 0)
         {
             return;
         }
@@ -2246,14 +2246,14 @@ internal partial class PControl : TerrariaPlugin
             default: break;
         }
 
-        if ((int) Main.time % 5 == 0 && config.CustomNPCIDLockTimeForStartServerDate.TryGetValue(args.Npc.netID, out var num))
+        if ((int) Root.Main.time % 5 == 0 && config.CustomNPCIDLockTimeForStartServerDate.TryGetValue(args.Npc.netID, out var num))
         {
             var span = config.StartServerDate.AddHours(num) - DateTime.Now;
             if (span.TotalHours >= 0)
             {
                 args.Npc.active = false;
                 args.Npc.type = 0;
-                CompatHooks.AllTargets.SendData(PacketTypes.NpcUpdate, "", args.Npc.whoAmI);
+                CompatHooks.AllTargets.SendData(TrProtocol.MessageID.NpcUpdate, "", args.Npc.whoAmI);
                 //CompatHooks.AllTargets.SendInfoMessage($"{args.Npc.FullName} 未到解锁时间，还剩{HoursToM(span.TotalHours, "28FFB8")}");
             }
         }
@@ -2418,16 +2418,16 @@ internal partial class PControl : TerrariaPlugin
             }
 
             var num = (long) arrayList[0]!;
-            if (Main.BestiaryTracker.Kills.GetKillCount(ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[args.npc.netID]) < num)
+            if (Root.Main.BestiaryTracker.Kills.GetKillCount(Root.ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[args.npc.netID]) < num)
             {
                 NpcAndKillCountTrigger[args.npc.netID] = false;
             }
-            else if (NpcAndKillCountTrigger[args.npc.netID] == false || Main.BestiaryTracker.Kills.GetKillCount(ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[args.npc.netID]) == num)
+            else if (NpcAndKillCountTrigger[args.npc.netID] == false || Root.Main.BestiaryTracker.Kills.GetKillCount(Root.ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[args.npc.netID]) == num)
             {
                 for (var i = 1; i < arrayList.Count; i++)
                 {
                     CompatHooks.AllTargets.SendInfoMessage(GetString($"NPC:{args.npc.FullName} 已被击杀 {arrayList[0]} 次，开始执行指令"));
-                    Commands.HandleCommand(CompatHooks.ServerTarget, "/" + arrayList[i]);
+                    Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/" + arrayList[i]);
                 }
                 NpcAndKillCountTrigger[args.npc.netID] = true;
             }

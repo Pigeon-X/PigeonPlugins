@@ -22,6 +22,7 @@ internal class CanCraft
         if (!Result) return false;
 
         // 获取玩家对象
+        if ((uint)whoAmI >= (uint)TShock.Players.Length || chest == null) return Result;
         TSPlayer plr = TShock.Players[whoAmI];
         if (plr == null || !plr.Active || !plr.RealPlayer) return Result;
 
@@ -43,7 +44,7 @@ internal class CanCraft
 
             if (plr.Name == region.Owner ||
                 region.AllowedGroups.Contains(plr.Group.Name) ||
-                region.AllowedIDs.Contains(plr.Account.ID))
+                (plr.IsLoggedIn && plr.Account != null && region.AllowedIDs.Contains(plr.Account.ID)))
             {
                 hasPerm = true;
                 break;

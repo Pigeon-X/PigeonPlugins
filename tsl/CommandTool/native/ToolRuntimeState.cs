@@ -19,8 +19,8 @@ internal sealed class ToolActor
     internal bool Connected => Slot>=0 && Slot<TShock.Players.Length
         && ReferenceEquals(TShock.Players[Slot],TS)
         && Slot<UnifiedServerCoordinator.globalClients.Length
-        && UnifiedServerCoordinator.globalClients[Slot] is { PendingTermination:false } client
-        && ReferenceEquals(client.Socket,Socket) && client.IsConnected()
+        && UnifiedServerCoordinator.globalClients[Slot] is { Status: RemoteClient.ConnStatus.Active } client
+        && ReferenceEquals(client.Socket,Socket) && client.IsConnected(Source)
         && ReferenceEquals(UnifiedServerCoordinator.GetPlayer(Slot),Player);
     internal bool In(ServerContext server) => Connected && Player.active && TS.FinishedHandshake
         && (server!=Source||(ReferenceEquals(SourceTiles,server.Main.tile)&&SourceWorldId==server.Main.worldID))

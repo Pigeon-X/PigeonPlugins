@@ -4,11 +4,17 @@ using TShockAPI;
 using Terraria.GameContent;
 using static FixTools.FixTools;
 using static FixTools.Utils;
+using UnifierTSL;
+using UnifierTSL.Servers;
 
 namespace FixTools;
 
 internal class DamageTrackers
 {
+
+    /// <summary>兼容寻址：取首个运行中的服务器上下文</summary>
+    private static ServerContext Root => UnifiedServerCoordinator.Servers.FirstOrDefault(s => s != null && s.IsRunning)!;
+
     #region Boss伤害排行事件
     public static void OnBossKilled(On.Terraria.GameContent.BossDamageTracker.orig_OnBossKilled orig, BossDamageTracker self, NPC npc)
     {
@@ -32,7 +38,7 @@ internal class DamageTrackers
 
         // 直接获取世界伤害和名称
         int worldDmg = self._worldCredit?.Damage ?? 0;
-        string? worldName = self._worldCredit?.Name.ToString();
+        string? worldName = self._worldCredit?.GetName(Root).ToString();
 
         // 遍历所有在线玩家
         var onPlrs = TShock.Players.Where(p => p != null && p.Active && p.RealPlayer).ToList();
@@ -65,7 +71,7 @@ internal class DamageTrackers
         else if (self._lastAttacker is NPCDamageTracker.WorldCreditEntry)
         {
             lastIsW = true;
-            lastName = self._worldCredit?.Name.ToString();
+            lastName = self._worldCredit?.GetName(Root).ToString();
         }
 
         // 构建排名列表（玩家 + 减益）
@@ -89,7 +95,7 @@ internal class DamageTrackers
         var lifeMax = npc.lifeMax; // 最大生命
         var damage = npc.damage; // 伤害
         var defense = npc.defense; // 防御
-        var hatred = pList.Count > 1 ? "仇恨: " + Main.player[npc.target].name : string.Empty;
+        var hatred = pList.Count > 1 ? "仇恨: " + Root.Main.player[npc.target].name : string.Empty;
 
         // 构建消息
         var sb = new StringBuilder();

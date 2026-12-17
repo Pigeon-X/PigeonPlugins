@@ -128,7 +128,7 @@ public class Config
     /// </summary>
     public static void SaveTConfig()
     {
-        TShock.Config.Write(Path.Combine(TShock.SavePath, "config.json"));
+        TShock.Config.SaveToFile();
     }
 
     public Config()

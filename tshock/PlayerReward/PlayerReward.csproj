@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>PlayerReward</AssemblyName>
     <RootNamespace>PlayerReward</RootNamespace>
-    <TShockRoot Condition="'$(TShockRoot)' == ''">D:\59934\Desktop\TShock6.2.1一键部署包\payload</TShockRoot>
+    <TShockRoot Condition="'$(TShockRoot)' == ''">$(TSHOCK_ROOT)</TShockRoot>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="PlayerReward.json" />

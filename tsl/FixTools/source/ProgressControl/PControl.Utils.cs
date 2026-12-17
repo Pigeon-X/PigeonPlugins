@@ -1,4 +1,6 @@
-using IL.OTAPI;
+﻿using IL.OTAPI;
+using LinqToDB;
+using LinqToDB.Data;
 using Microsoft.Xna.Framework;
 using System.Diagnostics;
 using System.Reflection;
@@ -7,18 +9,27 @@ using Terraria.ID;
 using TerrariaApi.Server;
 using TShockAPI;
 using TShockAPI.DB;
+using UnifierTSL;
+using UnifierTSL.Servers;
 
 namespace ProgressControl;
 
 internal partial class PControl : TerrariaPlugin
 {
+
+    /// <summary>
+    /// 兼容寻址：旧 Main.*/Netplay.* 为单服进程级状态，新运行时是多世界（多 ServerContext）架构，
+    /// 取首个运行中的服务器上下文作为进程级等价来源（与在役 ProgressControls 移植版同源做法）。
+    /// 仅在服务器运行期调用（重置/重启/审计等在运行期必然存在运行中的服务器）。
+    /// </summary>
+    internal static ServerContext Root => UnifiedServerCoordinator.Servers.FirstOrDefault(s => s != null && s.IsRunning)!;
     /// <summary>
     /// 重置函数
     /// </summary>
     private static void ResetGame()
     {
         //在服务器关闭前执行指令
-        config.CommandForBeforeResetting.ForEach(x => Commands.HandleCommand(CompatHooks.ServerTarget, "/" + x.Trim('/', '.')));
+        config.CommandForBeforeResetting.ForEach(x => Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/" + x.Trim('/', '.')));
         //不重置玩家数据
         if (!config.ResetTSCharacter)
         {
@@ -46,7 +57,7 @@ internal partial class PControl : TerrariaPlugin
             });
             try
             {
-                TShock.DB.Query("delete from tsCharacter");
+                TShock.DB.Execute("delete from tsCharacter");
             }
             catch { }
         }
@@ -55,36 +66,36 @@ internal partial class PControl : TerrariaPlugin
         {
             try
             {
-                TShock.DB.Query("DROP TABLE " + x);
+                TShock.DB.Execute("DROP TABLE " + x);
             }
             catch { }
         });
         if (!config.DeleteWorldForReset)
         {
-            TShockAPI.Utils.SaveWorld();
+            Root.WorldFile.SaveWorld(false, true, false);
         }
 
-        if (config.DeleteWorldForReset && File.Exists(Main.worldPathName))
+        if (config.DeleteWorldForReset && File.Exists(Root.Main.worldPathName))
         {
-            File.Delete(Main.worldPathName);
-            if (File.Exists(Main.worldPathName + ".bak"))
+            File.Delete(Root.Main.worldPathName);
+            if (File.Exists(Root.Main.worldPathName + ".bak"))
             {
-                File.Delete(Main.worldPathName + ".bak");
+                File.Delete(Root.Main.worldPathName + ".bak");
             }
 
-            if (File.Exists(Main.worldPathName + ".bak2"))
+            if (File.Exists(Root.Main.worldPathName + ".bak2"))
             {
-                File.Delete(Main.worldPathName + ".bak2");
+                File.Delete(Root.Main.worldPathName + ".bak2");
             }
 
-            if (File.Exists(Main.worldPathName + ".crash.bak"))
+            if (File.Exists(Root.Main.worldPathName + ".crash.bak"))
             {
-                File.Delete(Main.worldPathName + ".crash.bak");
+                File.Delete(Root.Main.worldPathName + ".crash.bak");
             }
 
-            if (File.Exists(Main.worldPathName + ".crash.bak2"))
+            if (File.Exists(Root.Main.worldPathName + ".crash.bak2"))
             {
-                File.Delete(Main.worldPathName + ".crash.bak2");
+                File.Delete(Root.Main.worldPathName + ".crash.bak2");
             }
         }
 
@@ -152,14 +163,11 @@ internal partial class PControl : TerrariaPlugin
         config.LasetServerRestartDate = DateTime.Now;
         config.LasetAutoCommandDate = DateTime.Now;
 
-        var tileProviderArg = Main.tile switch
-        {
-            TileProvider => "-heaptile",
-            ConstileationProvider => "-constileation",
-            _ => ""
-        };
+        // 新运行时瓦片提供器由 TShock 配置（WorldTileProvider）在进程内决定，旧命令行参数与 TileProvider 类型均已不存在；
+        // 与启动脚本口径一致：重拉进程不携带提供器参数。
+        var tileProviderArg = "";
         
-        var passwordArg = string.IsNullOrEmpty(Netplay.ServerPassword)?"":"-password " + Netplay.ServerPassword ;
+        var passwordArg = string.IsNullOrEmpty(TShock.Config.GlobalSettings.ServerPassword)?"":"-password " + TShock.Config.GlobalSettings.ServerPassword ;
 
         //如果 你有提供预备名字 且 这个预备名字有对应地图，则直接调用
         if (config.ExpectedUsageWorldFileNameForAotuReset.Count > 0 && ExistWorldNamePlus(config.ExpectedUsageWorldFileNameForAotuReset.First(), out var worldname))
@@ -169,7 +177,7 @@ internal partial class PControl : TerrariaPlugin
             config.SaveConfigFile();
             //这里worldname必须加.wld后缀
             Process.Start(Environment.ProcessPath!,
-                $"-lang 7 -world \"{config.path()}/{worldname}.wld\" -maxplayers {Main.maxNetPlayers} -port {Netplay.ListenPort} {tileProviderArg} {passwordArg}");
+                $"-lang 7 -world \"{config.path()}/{worldname}.wld\" -maxplayers {Root.Main.maxNetPlayers} -port {TShock.Config.GlobalSettings.ServerPort} {tileProviderArg} {passwordArg}");
         }
         //否则生成一个
         else
@@ -186,7 +194,7 @@ internal partial class PControl : TerrariaPlugin
 
             //-autocreate可以不用加.wld后缀
             Process.Start(Environment.ProcessPath!,
-                $"-lang 7 -autocreate {config.MapSizeForAfterReset} -seed {config.WorldSeedForAfterReset} -world {config.path()}/{worldname} -difficulty {config.MapDifficultyForAfterReset} -maxplayers {Main.maxNetPlayers} -port {Netplay.ListenPort} {tileProviderArg} {passwordArg}");
+                $"-lang 7 -autocreate {config.MapSizeForAfterReset} -seed {config.WorldSeedForAfterReset} -world {config.path()}/{worldname} -difficulty {config.MapDifficultyForAfterReset} -maxplayers {Root.Main.maxNetPlayers} -port {TShock.Config.GlobalSettings.ServerPort} {tileProviderArg} {passwordArg}");
         }
 
         // if (config.ServerLogWriterEnabledForAotuResetting)
@@ -217,7 +225,7 @@ internal partial class PControl : TerrariaPlugin
         {
             config.重置后执行的指令.ForEach(x =>
             {
-                Commands.HandleCommand(CompatHooks.ServerTarget, x);
+                Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), x);
                 for(int i = 0;i < 100; i++)
                 {
                     Console.WriteLine(i);
@@ -235,7 +243,7 @@ internal partial class PControl : TerrariaPlugin
     {
         config.LasetServerRestartDate = DateTime.Now;
         config.SaveConfigFile();
-        config.CommandForBeforeRestart.ForEach(x => Commands.HandleCommand(CompatHooks.ServerTarget, "/" + x.Trim('/', '.')));
+        config.CommandForBeforeRestart.ForEach(x => Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/" + x.Trim('/', '.')));
         TShock.Players.ForEach(x =>
         {
             if (x != null)
@@ -248,13 +256,12 @@ internal partial class PControl : TerrariaPlugin
                 x.Disconnect(GetString("服务器正在重启"));
             }
         });
-        TShockAPI.Utils.SaveWorld();
+        Root.WorldFile.SaveWorld(false, true, false);
         TShock.Log.Info(GetString("服务器正在重启——来自插件：计划书ProgressControl"));
         try //关闭日志占用
         {
-            var property = ServerApi.LogWriter.GetType().GetProperty("DefaultLogWriter", BindingFlags.Instance | BindingFlags.NonPublic);
-            var serverLogWriter = property != null ? (ServerLogWriter?) property.GetValue(ServerApi.LogWriter) : null;
-            serverLogWriter?.Dispose();
+            // 新运行时已无 ServerApi.LogWriter 反射链，保留空实现（与 ProgressControls 移植版一致）；
+            // 进程即将 Environment.Exit，文件句柄由 OS 回收。
         }
         catch { }
 
@@ -264,15 +271,12 @@ internal partial class PControl : TerrariaPlugin
         }
         catch { }
 
-        var tileProviderArg = Main.tile switch
-        {
-            TileProvider => "-heaptile",
-            ConstileationProvider => "-constileation",
-            _ => ""
-        };
-        //Main.worldPathName是有.wld后缀的
+        // 新运行时瓦片提供器由 TShock 配置（WorldTileProvider）在进程内决定，旧命令行参数与 TileProvider 类型均已不存在；
+        // 与启动脚本口径一致：重拉进程不携带提供器参数。
+        var tileProviderArg = "";
+        //Root.Main.worldPathName是有.wld后缀的
         Process.Start(Environment.ProcessPath!,
-            $"-lang 7 -world \"{Main.worldPathName}\" -maxplayers {Main.maxNetPlayers} -port {Netplay.ListenPort} {tileProviderArg}");
+            $"-lang 7 -world \"{Root.Main.worldPathName}\" -maxplayers {Root.Main.maxNetPlayers} -port {TShock.Config.GlobalSettings.ServerPort} {tileProviderArg}");
         Environment.Exit(0);
     }
 
@@ -295,14 +299,14 @@ internal partial class PControl : TerrariaPlugin
             if (x.Contains("pco com add", StringComparison.OrdinalIgnoreCase))
             {
                 Console.WriteLine(GetString($"请不要对自动执行的指令进行套娃！[/{x}]"));
-                TShock.Log.Warn(GetString($"请不要对自动执行的指令进行套娃！[/{x}]"));
+                TShock.Log.ConsoleWarn(GetString($"请不要对自动执行的指令进行套娃！[/{x}]"));
                 CompatHooks.AllTargets.SendErrorMessage(GetString($"请不要对自动执行的指令进行套娃！[/{x}]"));
                 return;
             }
 
             try
             {
-                Commands.HandleCommand(CompatHooks.ServerTarget, "/" + x.Trim('/', '.'));
+                Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/" + x.Trim('/', '.'));
             }
             catch { }
         });
@@ -342,7 +346,7 @@ internal partial class PControl : TerrariaPlugin
             var remain = limit - jiange;
             npc.active = false;
             npc.type = 0;
-            CompatHooks.AllTargets.SendData(PacketTypes.NpcUpdate, "", slot);
+            CompatHooks.AllTargets.SendData(TrProtocol.MessageID.NpcUpdate, "", slot);
             BossLockAudit(false, bossname, npcName, netId, slot, jiange, remain, enableBC);
             if (enableBC)
             {
@@ -377,7 +381,7 @@ internal partial class PControl : TerrariaPlugin
     {
         try
         {
-            var wid = Main.worldID;
+            var wid = Root.Main.worldID;
             var player = _instance?._bossLockPlayerName ?? "-";
             var source = _instance?._bossLockSource ?? "AI";
             var head = passed ? "[进度锁] 放行已解锁BOSS:" : "[进度锁] 拦截未解锁BOSS:";
@@ -728,7 +732,7 @@ internal partial class PControl : TerrariaPlugin
         var list = new List<string>();
         Commands.ChatCommands.ForEach(x =>
         {
-            if (!(x.CanRun(player) && (x.Name != "setup" || TShock.SetupToken != 0)))
+            if (!x.CanRun(new CommandExecutor(player.GetCurrentServer(), (byte)player.Index)))
             {
                 list.AddRange(x.Names);
             }

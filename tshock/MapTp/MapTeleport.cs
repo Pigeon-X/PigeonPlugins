@@ -43,7 +43,8 @@ public class MapTeleport : TerrariaPlugin
                     var pos = reader.ReadVector2();
                     if (!(pos.X == Tile.Type_Solid && pos.Y == Tile.Type_Solid) || args.Player.HasPermission(ALLOWEDSOLIDS))
                     {
-                        args.Player.Teleport(pos.X * 16, pos.Y * 16); return;
+                        // 20261017v2 显式 style=6（静默传送：原版特效表对 6 无分支）——与 UTSL 变体统一点位/效果口径。
+                        args.Player.Teleport(pos.X * 16, pos.Y * 16, 6); return;
                     }
                     else
                     {

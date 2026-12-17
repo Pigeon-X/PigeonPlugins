@@ -102,7 +102,7 @@ internal static class Rewards
 
         // 创建物品实例以获取最大堆叠数
         var item = new Item();
-        item.SetDefaults(id);
+        item.SetDefaults(plr.GetCurrentServer(), id);
         int maxStack = item.maxStack;
 
         // 计算完整堆叠数和剩余数量
@@ -314,8 +314,8 @@ internal static class Rewards
         if (item != null && item.type > 0)
         {
             stack = item.stack; // 保存物品数量
-            item.TurnToAir(); // 将槽位物品清空
-            plr.SendData(PacketTypes.PlayerSlot, "", plr.Index, slotIdx); // 发送物品槽位更新包
+            item.TurnToAir(plr.GetCurrentServer()); // 将槽位物品清空
+            plr.SendData(TrProtocol.MessageID.PlayerSlot, "", plr.Index, slotIdx); // 发送物品槽位更新包
         }
 
         return stack;

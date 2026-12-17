@@ -1,4 +1,4 @@
-using TerrariaApi.Server;
+﻿using TerrariaApi.Server;
 using TShockAPI;
 using static FixTools.FixTools;
 using static FixTools.Utils;
@@ -28,7 +28,7 @@ internal class ProgressLock
             CompatHooks.Broadcast($"在线人数不足:{PlayerCount}/{Config.UnLockCount}人," +
                                    $"禁止召唤:{npc.FullName}", color);
 
-            CompatHooks.AllTargets.SendData(PacketTypes.NpcUpdate, "", npc.whoAmI);
+            CompatHooks.AllTargets.SendData(TrProtocol.MessageID.NpcUpdate, "", npc.whoAmI);
             args.Handled = true;
         }
     }
@@ -52,7 +52,7 @@ internal class ProgressLock
             CompatHooks.Broadcast($"在线人数不足:{PlayerCount}/{Config.UnLockCount}人," +
                                    $"禁止召唤:{npc.FullName}", color);
 
-            CompatHooks.AllTargets.SendData(PacketTypes.NpcUpdate, "", npc.whoAmI);
+            CompatHooks.AllTargets.SendData(TrProtocol.MessageID.NpcUpdate, "", npc.whoAmI);
             args.Handled = true;
         }
     }
