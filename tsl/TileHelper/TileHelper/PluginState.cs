@@ -9,6 +9,20 @@ public class PluginState
 {
 	public Dictionary<string, WorldBuildState> Worlds = new Dictionary<string, WorldBuildState>();
 
+	// Keep previous worlds when a new map reuses the same launcher slot.
+	public Dictionary<string, WorldBuildState> History = new();
+
+	public WorldBuildState Select(string key, string identity)
+	{
+		var old = GetWorld(key);
+		if (old.WorldIdentity == identity) return old;
+		if (!string.IsNullOrWhiteSpace(old.WorldIdentity))
+			History[old.WorldIdentity] = old;
+		if (History.TryGetValue(identity, out var restored))
+			return Worlds[key] = restored;
+		return Worlds[key] = new WorldBuildState { WorldName = key };
+	}
+
 	// Legacy fields are retained only for backward-compatible JSON loading.
 	// Runtime code never uses them to choose a world.
 	public string WorldSeed = "";
@@ -37,37 +51,25 @@ public class PluginState
 
 	public static PluginState Load()
 	{
-		try
-		{
-			if (!File.Exists(FilePath))
-			{
-				return new PluginState();
-			}
-			return JsonConvert.DeserializeObject<PluginState>(File.ReadAllText(FilePath)) ?? new PluginState();
-		}
-		catch
-		{
-			return new PluginState();
-		}
+		if (!File.Exists(FilePath)) return new PluginState();
+		var state = JsonConvert.DeserializeObject<PluginState>(File.ReadAllText(FilePath));
+		if (state?.Worlds == null || state.History == null)
+			throw new InvalidDataException("建筑记录损坏，请先恢复 state.json");
+		return state;
 	}
 
 	public void Save()
 	{
+		Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+		string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 		try
 		{
-			string directoryName = Path.GetDirectoryName(FilePath);
-			if (!Directory.Exists(directoryName))
-			{
-				Directory.CreateDirectory(directoryName);
-			}
-			File.WriteAllText(FilePath, JsonConvert.SerializeObject((object)this, (Formatting)1));
+			File.WriteAllText(temp, JsonConvert.SerializeObject(this, Formatting.Indented));
+			File.Move(temp, FilePath, true);
 		}
-		catch
-		{
-		}
+		finally { if (File.Exists(temp)) File.Delete(temp); }
 	}
 }
-
 public class WorldBuildState
 {
 	public string WorldName = "";

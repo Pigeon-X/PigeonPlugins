@@ -30,6 +30,7 @@ public class SwitchManager
 			{
 				continue;
 			}
+			if (rule.AlignGround && !_offset.HasCompleted(world)) continue;
 			_offset.EnsureOrigin(world, rule);
 			foreach (SwitchCommandConfig switchCommand in _cfg.SwitchCommands)
 			{
@@ -58,23 +59,8 @@ public class SwitchManager
 		{
 			return;
 		}
-		if (value.IgnorePerms)
-		{
-			Group val = player.Group;
-			player.Group = (Group)new SuperAdminGroup();
-			try
-			{
-				RunCommands(player, value.Commands);
-			}
-			finally
-			{
-				player.Group = val;
-			}
-		}
-		else
-		{
-			RunCommands(player, value.Commands);
-		}
+		// Never elevate the shared player while a command can complete asynchronously.
+		RunCommands(player, value.Commands);
 		_cd.Touch(key);
 		if (!string.IsNullOrEmpty(value.Feedback))
 		{

@@ -1,6 +1,10 @@
 using System;
 using TShockAPI;
 using Terraria;
+using TShockAPI.Commanding;
+using UnifierTSL.Commanding;
+using UnifierTSL.Commanding.Composition;
+using UnifierTSL.Commanding.Endpoints;
 
 namespace TileHelper;
 
@@ -19,14 +23,38 @@ internal static class CommandRunner
 				{
 					return;
 				}
-				Commands.HandleCommand(
-					new CommandExecutor(world, (byte)player.Index),
-					ApplyPlaceholders(text2, player));
+				_ = Dispatch(player, world, ApplyPlaceholders(text2, player));
 #else
 				Commands.HandleCommand(player, ApplyPlaceholders(text2, player));
 #endif
 			}
 		}
+	}
+
+	private static async Task Dispatch(TSPlayer player, ServerContext world, string line)
+	{
+		try
+		{
+			if (!player.IsLoggedIn || !ReferenceEquals(TShock.Players[player.Index], player)) return;
+			var executor = new CommandExecutor(world, checked((byte)player.Index));
+			string name = line[1..].Split(' ', 2)[0];
+			if (Commands.GetRegisteredLegacyCommands().Any(c => c.Names.Contains(name, StringComparer.OrdinalIgnoreCase)))
+			{
+				Commands.HandleCommand(executor, line);
+				return;
+			}
+			var result = await CommandDispatchCoordinator.DispatchAsync(new CommandDispatchRequest
+			{
+				EndpointId = new("tshock-player"),
+				ExecutionContext = new TSExecutionContext(executor, true, new("player")),
+				RawInput = line,
+				CommandPrefixes = [Commands.Specifier, Commands.SilentSpecifier]
+			}).ConfigureAwait(false);
+			if (result.Matched && result.Handled && result.Outcome is { } outcome &&
+				ReferenceEquals(TShock.Players[player.Index], player) && TileWorlds.ForPlayer(player) == world)
+				CommandSystem.GetOutcomeWriter<CommandExecutor>().Write(executor, outcome);
+		}
+		catch (Exception error) { TShock.Log.ConsoleError($"[TileHelper] 触发指令失败：{error.GetType().Name}"); }
 	}
 
 	public static string Normalize(string text)

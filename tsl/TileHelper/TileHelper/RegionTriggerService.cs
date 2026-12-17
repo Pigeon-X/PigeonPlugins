@@ -98,6 +98,7 @@ public class RegionTriggerService
 			{
 				continue;
 			}
+			if (rule.AlignGround && !_offset.HasCompleted(world)) continue;
 			_offset.EnsureOrigin(world, rule);
 			foreach (RegionTriggerConfig regionTrigger in _cfg.RegionTriggers)
 			{
@@ -125,8 +126,8 @@ public class RegionTriggerService
 		{
 			return;
 		}
-		int tileX = player.TileX;
-		int tileY = player.TileY;
+		int tileX = (int)(player.TPlayer.Center.X / 16f);
+		int tileY = (int)((player.TPlayer.Bottom.Y - 1) / 16f);
 		int num = _playerRect[index];
 		bool flag = num >= 0 && num < _rects.Count &&
 			string.Equals(_rects[num].WorldKey, TileWorlds.Key(world), StringComparison.OrdinalIgnoreCase) &&
@@ -166,6 +167,11 @@ public class RegionTriggerService
 				{
 					_playerState[index] = RectState.Completed;
 				}
+				else if (_rects[i].Cfg.WaitSeconds <= 0)
+				{
+					_playerState[index] = RectState.Completed;
+					RunEnterCommands(player, _rects[i]);
+				}
 				break;
 			}
 		}
@@ -189,12 +195,7 @@ public class RegionTriggerService
 			{
 				continue;
 			}
-			bool flag = false;
-			if (!string.IsNullOrEmpty(enterCommand.Permission) && !player.HasPermission(enterCommand.Permission))
-			{
-				player.Group.AddPermission(enterCommand.Permission);
-				flag = true;
-			}
+			if (!string.IsNullOrEmpty(enterCommand.Permission) && !player.HasPermission(enterCommand.Permission)) continue;
 			try
 			{
 				CommandRunner.Run(player, enterCommand.Text);
@@ -202,13 +203,6 @@ public class RegionTriggerService
 			catch (Exception ex)
 			{
 				TShock.Log.ConsoleError("[TileHelper] 区域指令执行失败: " + enterCommand.Text + " -> " + ex.Message);
-			}
-			finally
-			{
-				if (flag)
-				{
-					player.Group.RemovePermission(enterCommand.Permission);
-				}
 			}
 		}
 		_cd.Touch(key);

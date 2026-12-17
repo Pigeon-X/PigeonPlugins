@@ -16,7 +16,7 @@ internal static class TileWorlds
 		}
 		try
 		{
-			string name = world.Main.worldName;
+			string name = string.IsNullOrWhiteSpace(world.Name) ? world.Main.worldName : world.Name;
 			if (!string.IsNullOrWhiteSpace(name))
 			{
 				return name.Trim();
@@ -166,7 +166,7 @@ internal static class TileWorlds
 				? cfg.AutoBuild
 				: null;
 		}
-		return RunningWorlds().Count == 1 ? cfg.AutoBuild : null;
+		return UnifiedServerCoordinator.Servers.Count() == 1 && !cfg.AutoBuild.AlignGround ? cfg.AutoBuild : null;
 	}
 }
 

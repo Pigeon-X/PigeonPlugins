@@ -32,6 +32,7 @@ public static class ConfigText
 		["Overwrite"] = "覆盖原有地形",
 		["IdempotentCheck"] = "幂等检查",
 		["MarkerTileType"] = "标记方块类型",
+		["AlignGround"] = "对齐地面",
 		["SaveAfterPaste"] = "贴完立即保存",
 		["Name"] = "名字",
 		["CooldownSeconds"] = "冷却秒数",
@@ -181,6 +182,7 @@ public static class ConfigText
 		stringBuilder.AppendLine("    \"幂等检查\": " + Bool(c.AutoBuild.IdempotentCheck) + ",");
 		stringBuilder.AppendLine("    // 建议改成你建筑左上角那格的瓦片ID（默认 4 = 火把）");
 		stringBuilder.AppendLine("    \"标记方块类型\": " + c.AutoBuild.MarkerTileType + ",");
+		stringBuilder.AppendLine("    \"对齐地面\": " + Bool(c.AutoBuild.AlignGround) + ",");
 		stringBuilder.AppendLine("    \"贴完立即保存\": " + Bool(c.AutoBuild.SaveAfterPaste));
 		stringBuilder.AppendLine("  },");
 		stringBuilder.AppendLine();
@@ -210,7 +212,8 @@ public static class ConfigText
 				stringBuilder.AppendLine("      \"覆盖原有地形\": " + Bool(rule.Overwrite) + ",");
 				stringBuilder.AppendLine("      \"幂等检查\": " + Bool(rule.IdempotentCheck) + ",");
 				stringBuilder.AppendLine("      \"标记方块类型\": " + rule.MarkerTileType + ",");
-				stringBuilder.AppendLine("      \"贴完立即保存\": " + Bool(rule.SaveAfterPaste));
+				stringBuilder.AppendLine("      \"对齐地面\": " + Bool(rule.AlignGround) + ",");
+		stringBuilder.AppendLine("      \"贴完立即保存\": " + Bool(rule.SaveAfterPaste));
 				stringBuilder.Append("    }");
 				stringBuilder.AppendLine(w < c.WorldAutoBuilds.Count - 1 ? "," : "");
 			}
@@ -241,7 +244,7 @@ public static class ConfigText
 				stringBuilder.AppendLine("      \"冷却范围\": " + Q(CnValue("CooldownScope", switchCommandConfig.CooldownScope)) + ",");
 				stringBuilder.AppendLine("      // 留空 = 谁都能扳；填权限名 = 玩家要有该权限才能扳这个拉杆");
 				stringBuilder.AppendLine("      \"权限\": " + Q(switchCommandConfig.Permission) + ",");
-				stringBuilder.AppendLine("      // true = 执行下面的指令时临时以超级管理员身份执行（指令本身需要权限时用）");
+				stringBuilder.AppendLine("      // 兼容旧配置。UTSL 始终按玩家真实权限执行。");
 				stringBuilder.AppendLine("      \"无视权限执行\": " + Bool(switchCommandConfig.IgnorePerms) + ",");
 				stringBuilder.AppendLine("      // 带不带 \"/\" 都行，插件会自动补；支持 %player%(玩家名) %world%(世界名)");
 				stringBuilder.AppendLine("      \"指令列表\": " + StrArray(switchCommandConfig.Commands) + ",");

@@ -4,7 +4,7 @@ public class AutoBuildConfig
 {
 	public string WorldName = "";
 
-	public bool Enabled = true;
+	public bool Enabled;
 
 	public string Trigger = "OnWorldLoad";
 
@@ -25,6 +25,8 @@ public class AutoBuildConfig
 	public bool IdempotentCheck = true;
 
 	public int MarkerTileType = 4;
+
+	public bool AlignGround;
 
 	public bool SaveAfterPaste = true;
 }

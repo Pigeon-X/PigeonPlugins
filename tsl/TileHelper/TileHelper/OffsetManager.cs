@@ -14,6 +14,10 @@ public class OffsetManager
 		_state = state;
 	}
 
+	public bool HasCompleted(ServerContext world) =>
+		_state.Worlds.TryGetValue(TileWorlds.Key(world), out var state) &&
+		state.WorldIdentity == TileWorlds.Identity(world) && state.AutoBuildDone;
+
 	public int ResolveX(ServerContext world, int relX, int localOffX = 0)
 	{
 		WorldBuildState state = _state.GetWorld(TileWorlds.Key(world));
@@ -28,18 +32,8 @@ public class OffsetManager
 
 	public WorldBuildState ComputeOrigin(ServerContext world, AutoBuildConfig rule)
 	{
-		WorldBuildState state = _state.GetWorld(TileWorlds.Key(world));
 		string identity = TileWorlds.Identity(world);
-		if (!string.IsNullOrWhiteSpace(identity) &&
-			!string.IsNullOrWhiteSpace(state.WorldIdentity) &&
-			!string.Equals(identity, state.WorldIdentity, StringComparison.Ordinal))
-		{
-			// The same configured world name now points at a replaced/regenerated
-			// world.  Never reuse an old paste origin across world identities.
-			state.ActualOriginX = 0;
-			state.ActualOriginY = 0;
-			state.AutoBuildDone = false;
-		}
+		WorldBuildState state = _state.Select(TileWorlds.Key(world), identity);
 		state.WorldName = TileWorlds.Key(world);
 		state.WorldIdentity = identity;
 
@@ -62,16 +56,9 @@ public class OffsetManager
 
 	public WorldBuildState EnsureOrigin(ServerContext world, AutoBuildConfig rule)
 	{
-		WorldBuildState state = _state.GetWorld(TileWorlds.Key(world));
 		string identity = TileWorlds.Identity(world);
-		bool identityChanged = !string.IsNullOrWhiteSpace(identity) &&
-			!string.IsNullOrWhiteSpace(state.WorldIdentity) &&
-			!string.Equals(identity, state.WorldIdentity, StringComparison.Ordinal);
-		// (0,0) is a valid offset origin. Once its world identity is known,
-		// rebuilding trigger tables must not re-anchor it to a temporary spawn.
-		bool originUnknown = state.ActualOriginX == 0 && state.ActualOriginY == 0 &&
-			string.IsNullOrWhiteSpace(state.WorldIdentity);
-		if (originUnknown || identityChanged)
+		WorldBuildState state = _state.Select(TileWorlds.Key(world), identity);
+		if (string.IsNullOrWhiteSpace(state.WorldIdentity))
 		{
 			return ComputeOrigin(world, rule);
 		}
