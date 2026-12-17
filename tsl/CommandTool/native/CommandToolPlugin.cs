@@ -14,7 +14,7 @@ using UnifierTSL.Servers;
 
 namespace CommandTool;
 
-[PluginMetadata("CommandTool","2.5.3","Pigeon-X","UTSL原生开关/标牌/区域指令工具：点1/点2单格选角、占位1/占位2玩家占位框、区域外扩5格不可破坏；不处理传送/落点；隐藏入口不含ct；配置只手动重载。")]
+[PluginMetadata("CommandTool","2.6.0","Pigeon-X","UTSL 原生指令工具，输入 /工具 分类管理开关、区域和标牌。配置只手动重载。")]
 public sealed partial class CommandToolPlugin:BasePlugin
 {
     private const int MovedByCommandSuppressMs = 3000;
@@ -48,7 +48,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         UnifierApi.EventHub.Chat.MessageEvent.Register(OnHidden,HandlerPriority.Highest);
         UnifierApi.EventHub.Game.PostUpdate.Register(OnUpdate,HandlerPriority.Lowest);
         GeneralHooks.ReloadEvent+=OnReload;
-        UnifierApi.Logger.Info("[CommandTool] 2.5.3指令版已加载；点1/点2单格、占位1/占位2玩家占位框，区域及外扩保护，不处理传送/落点。配置："+_handle.FilePath);
+        UnifierApi.Logger.Info("[CommandTool] 2.6.0 已加载，输入 /工具 管理开关、区域和标牌。配置："+_handle.FilePath);
     }
     private void Reload()
     {
@@ -201,7 +201,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         int x=args.Packet.Position.X,y=args.Packet.Position.Y;
         if(!ToolEntities.Near(actor,x,y))return;var entity=ToolEntities.Sign(args.Server,x,y);if(entity is null)return;
         var state=State(actor);
-        if(Select(state,"标牌",entity.Value))return;
+        if(Select(state,"标牌",entity.Value)) {args.HandleMode=PacketHandleMode.Cancel;args.StopPropagation=true;return;}
         var binding=Point(_settings.Signs,args.Server,entity.Value);
         if(binding is null||!_settings.SignClick)return;
         args.HandleMode=PacketHandleMode.Cancel;args.StopPropagation=true;

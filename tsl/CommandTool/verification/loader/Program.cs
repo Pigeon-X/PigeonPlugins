@@ -20,7 +20,7 @@ try
     var plugin=host.Plugins.SingleOrDefault(p=>p.Name=="CommandTool");
     Check("官方原生宿主发现合并插件",plugin is not null);
     Check("初始化及全部Hook绑定成功",plugin!.LoadStatus==PluginLoadStatus.Loaded);
-    Check("插件版本2.5.1",plugin.Metadata.Version.ToString()=="2.5.1");
+    Check("插件版本2.6.0",plugin.Metadata.Version.ToString()=="2.6.0");
     Check("直接继承BasePlugin而非旧兼容壳",plugin.Plugin.GetType().BaseType?.Name=="BasePlugin");
     string path=Path.Combine(Environment.CurrentDirectory,"config","CommandTool","CommandTool.v2.json");
     Check("原生配置注册自动生成统一文件",File.Exists(path));

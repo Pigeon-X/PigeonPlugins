@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
     <NuGetAudit>false</NuGetAudit>
+    <CommandToolDll Condition="'$(CommandToolDll)' == ''">..\..\out\CommandTool.dll</CommandToolDll>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="UnifierTSL"><HintPath>$(UtslReferenceDir)/UnifierTSL.dll</HintPath></Reference>
@@ -9,7 +10,6 @@
     <Reference Include="OTAPI.Runtime"><HintPath>$(UtslReferenceDir)/OTAPI.Runtime.dll</HintPath></Reference>
     <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath></Reference>
     <None Include="$(UtBase)\lib\**\*" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(UtBase)\plugins\TShockAPI.dll" Link="TShockAPI.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\out\CommandTool.dll" Link="plugins\CommandTool.dll" CopyToOutputDirectory="Always" />
+    <None Include="$(CommandToolDll)" Link="plugins\CommandTool\CommandTool.dll" CopyToOutputDirectory="Always" />
   </ItemGroup>
 </Project>

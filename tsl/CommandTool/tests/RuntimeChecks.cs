@@ -107,6 +107,7 @@ internal static class RuntimeChecks
                 check("非绑定标牌保持原版处理",confirmPacket.HandleMode==PacketHandleMode.None);
             }
             finally{runner.Unbind();Commands.ChatCommands.Remove(signCommand);}
+            MenuChecks.Run(source, ts, ts.Messages, check);
             var originalTiles=source.Main.tile;source.Main.tile=new TileCollection.DefaultTileCollection(400,400);
             check("同上下文同尺寸更换地图使旧actor失效",!actor!.In(source));source.Main.tile=originalTiles;
             var newSocket=new ProbeSocket();UnifiedServerCoordinator.globalClients[slot].Socket=newSocket;
@@ -133,6 +134,8 @@ internal static class RuntimeChecks
     private static void SetRoute(int slot,ServerContext? server)=>typeof(UnifiedServerCoordinator).GetMethod("SetClientCurrentlyServer",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[slot,server]);
     private sealed class ProbePlayer(int index):TSPlayer(index)
     {
+        internal readonly List<string> Messages=[];
+        public override void SendMessage(string text,byte r,byte g,byte b)=>Messages.Add(text);
         internal int TileSyncs,SignSyncs;
         public override bool SendTileSquareCentered(int x,int y,byte size=10){TileSyncs++;return true;}
         public override void SendData(TrProtocol.MessageID type,string text="",int number=0,float n2=0,float n3=0,float n4=0,int n5=0){if(type==TrProtocol.MessageID.SignNew)SignSyncs++;}
