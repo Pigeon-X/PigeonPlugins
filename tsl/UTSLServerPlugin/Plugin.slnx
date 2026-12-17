@@ -1,0 +1,37 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/Files/">
+    <File Path="template.targets" />
+  </Folder>
+  <Project Path="src/AutoResetPlus/AutoResetPlus.csproj" />
+  <Project Path="src/BossArena/BossArena.csproj" />
+  <Project Path="src/BetterBack/BetterBack.csproj" />
+  <Project Path="src/BossCommandExecutor/BossCommandExecutor.csproj" />
+  <Project Path="src/CustomDeathMessages/CustomDeathMessages.csproj" />
+  <Project Path="../EdgeStitch/EdgeStitch.csproj" />
+  <Project Path="src/GenerateMap/GenerateMap.csproj" />
+  <Project Path="src/GroupBlacklist/GroupBlacklist.csproj" />
+  <Project Path="src/ItemHeldMessage/ItemHeldMessage.csproj" />
+  <Project Path="src/ItemPool/ItemPool.csproj" />
+  <Project Path="src/MidiPlayer/MidiPlayer.csproj" />
+  <Project Path="src/MiniGameCore/MiniGameCore.csproj" />
+  <Project Path="src/MiniGameCore.Abstractions/MiniGameCore.Abstractions.csproj" />
+  <Project Path="src/MyPotWorld/MyPotWorld.csproj" />
+  <Project Path="src/Parkour/Parkour.csproj" />
+  <Project Path="src/RuYouMusic/RuYouMusic.csproj" />
+  <Project Path="src/VirtualWorldCore.Abstractions/VirtualWorldCore.Abstractions.csproj" />
+  <Project Path="src/VirtualWorldCore/VirtualWorldCore.csproj" />
+  <Project Path="src/WorldChainSync/WorldChainSync.csproj" />
+  <Project Path="src/WorldCommandChannel/WorldCommandChannel.csproj" />
+  <Project Path="src/AutoTeam/AutoTeam.csproj" />
+  <Project Path="src/BanNpc/BanNpc.csproj" />
+  <Project Path="src/ConsoleSql/ConsoleSql.csproj" />
+  <Project Path="src/DeathDrop/DeathDrop.csproj" />
+  <Project Path="src/DonotFuck/DonotFuck.csproj" />
+  <Project Path="src/AutoAirItem/AutoAirItem.csproj" />
+  <Project Path="src/AutoBroadcast/AutoBroadcast.csproj" />
+  <Project Path="../CGive/source/CGive.UnifierTSL.csproj" />
+</Solution>

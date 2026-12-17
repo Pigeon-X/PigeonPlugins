@@ -18,7 +18,7 @@
 
 - [PGameAPI](https://github.com/Pigeon-X/PGameAPI/tree/main/src) 维护 Bot、两服共用的 PGameAPI.UTSL.City、CustomPlayer、维度子服插件和 StatusTextManager。
 - [UnifierTSL](https://github.com/Pigeon-X/UnifierTSL/tree/main/src/Plugins) 维护 TShockAPI 和管理器配套的 ManagedLauncherShutdown。
-- [UTSLServerPlugin](https://github.com/Pigeon-X/UTSLServerPlugin) 保留上游移植项目。独立插件在本库维护，EdgeStitch 使用这里的自研版。
+- [UTSLServerPlugin](tsl/UTSLServerPlugin/) 已合并到本库。28 个服务端工程共用一份索引，EdgeStitch 和 CGive 使用本库维护版。
 - [UTSL-Manager](https://github.com/CNS-Team/UTSL-Manager) 固定适配的 UnifierTSL 与 OTAPI 源码提交。
 
 ## 构建

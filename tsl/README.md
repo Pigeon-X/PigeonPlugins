@@ -8,6 +8,10 @@ dotnet run --project tsl/EdgeStitch/tests/EdgeStitch.Checks.csproj -c Release
 dotnet build tsl/LazyAPI/LazyAPI.UnifierTSL.csproj -c Release "-p:UtslRuntimeDir=$env:UTSL_RUNTIME_DIR"
 ```
 
+## 原 UTSLServerPlugin 项目
+
+[分类与构建](UTSLServerPlugin/) 涵盖世界同步、小游戏、工具和管理功能。合集直接链接本目录的 EdgeStitch 和 CGive。
+
 ## 依赖与冲突
 
 - [EdgeStitch](EdgeStitch/) 接管相邻世界边缘换图，旧 BoundaryTransfer 已退出。跨服务器传送由维度处理。
