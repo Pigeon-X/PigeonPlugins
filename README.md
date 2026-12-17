@@ -7,7 +7,7 @@
 | 用途 | UTSL | TShock |
 |---|---|---|
 | 公共依赖与占位符 | [LazyAPI](tsl/LazyAPI/) | LazyAPI、PlaceholderAPI、Shared、SourceGen |
-| 跨图与传送 | [EdgeStitch 1.3.1](tsl/EdgeStitch/)、MapTp、TeleportRequest | MapTp、TeleportRequest、RandRespawn |
+| 跨图与传送 | [EdgeStitch 1.3.1](tsl/EdgeStitch/)、[WorldSwitchRouter](tsl/WorldSwitchRouter/)、MapTp、TeleportRequest | MapTp、TeleportRequest、RandRespawn |
 | 世界生成与建筑 | SeamWorldGen、TileHelper、CommandTool | CommandTool、SwitchCommands |
 | 生存进度与奖励 | FixTools、ProgressBag、PlayerReward、CGive | FixTools、ProgressBag、PlayerReward、CGive、PerPlayerLoot、RandomFishingLoot |
 | 主城与显示 | PigeonCityPolicy、Pigeon.CustomPlayer.DimensionLevel、HelpPlus | Chrome.Title、HelpPlus、Chameleon |
