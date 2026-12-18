@@ -8,24 +8,34 @@ internal static class LandingSearch
     {
         int first = Math.Clamp(preferredInset, 1, 2);
         int second = 3 - first;
-        if (grounded)
+        // An airborne player keeps exact pixel Y if either edge column is open.
+        if (!grounded)
         {
-            int radius = Math.Clamp(range, 10, 20);
-            float feet = (sourceY + height) / 16f;
-            int above = (int)MathF.Floor(feet);
-            int below = above + 1;
-            // Visit both sides in increasing distance. Prefer the higher floor on ties.
-            for (int i = 0; i <= 2 * radius; i++)
+            if (clear(first, sourceY)) return (first, sourceY);
+            if (clear(second, sourceY)) return (second, sourceY);
+        }
+        int radius = Math.Clamp(range, 10, 20);
+        float feet = (sourceY + height) / 16f;
+        int above = (int)MathF.Floor(feet);
+        int below = above + 1;
+        (int Inset, float Y)? nearest = null;
+        for (int i = 0; i <= 2 * radius; i++)
+        {
+            int floor = feet - above <= below - feet ? above-- : below++;
+            if (MathF.Abs(feet - floor) > radius) break;
+            float y = floor * 16f - height;
+            for (int j = 0; j < 2; j++)
             {
-                int floor = feet - above <= below - feet ? above-- : below++;
-                if (MathF.Abs(feet - floor) > radius) break;
-                float y = floor * 16f - height;
-                if (supported(first, y) && clear(first, y)) return (first, y);
-                if (supported(second, y) && clear(second, y)) return (second, y);
+                int inset = j == 0 ? first : second;
+                if (!clear(inset, y)) continue;
+                if (supported(inset, y)) return (inset, y);
+                nearest ??= (inset, y);
             }
         }
-        // An obstruction cannot veto the transfer. Try the other inset at the same Y first.
-        if (!clear(first, sourceY) && clear(second, sourceY)) return (second, sourceY);
+        if (clear(first, sourceY)) return (first, sourceY);
+        if (clear(second, sourceY)) return (second, sourceY);
+        if (nearest.HasValue) return nearest.Value;
+        // Fully blocked edge: preserve the original height and complete the transfer.
         return (first, sourceY);
     }
 }

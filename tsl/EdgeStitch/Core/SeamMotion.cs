@@ -7,7 +7,7 @@ public static class SeamMotion
     public const int TilePixels = 16;
     public const int NativeEdgeTiles = 40;
     public static bool Touches(float positionX, int bodyWidth, int edgeTile, bool east) =>
-        east ? positionX + bodyWidth >= edgeTile * 16f - 1f : positionX <= edgeTile * 16f + 1f;
+        east ? positionX + bodyWidth >= edgeTile * 16f : positionX <= edgeTile * 16f;
     public static Vector2 Position(bool east, int targetEdgeTile, int bodyWidth, float sourceY, int insetTiles) =>
         new(east ? (targetEdgeTile + Math.Clamp(insetTiles, 1, 2)) * 16f :
             (targetEdgeTile - Math.Clamp(insetTiles, 1, 2)) * 16f - bodyWidth, sourceY);

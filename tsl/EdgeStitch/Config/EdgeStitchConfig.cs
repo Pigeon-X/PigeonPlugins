@@ -27,7 +27,7 @@ public sealed class EdgeStitchConfig
     [JsonPropertyName("传送冷却_毫秒")]
     public int CooldownMs { get; set; } = 250;
 
-    /// <summary>仅在触地换乘时搜索地面。上下各 10 到 20 格，未命中保持原高度。</summary>
+    /// <summary>触地优先找地面，空中优先原高度。搜索上下各 10 到 20 格。</summary>
     [JsonPropertyName("地面搜索范围_格")]
     public int GroundSearchTiles { get; set; } = 20;
 
@@ -45,21 +45,31 @@ public sealed class EdgeStitchConfig
     [JsonPropertyName("陆地边缘")]
     public Dictionary<string, WorldLandEdges> LandEdges { get; set; } = [];
 
-    /// <summary>提前多少格触发换乘：玩家还没走到陆地边缘就被传送走，绝不会踏进虚空。</summary>
+    /// <summary>兼容旧配置。触边换乘不使用提前量。</summary>
     [JsonPropertyName("边缘触发余量_格")]
     public int TriggerMarginTiles { get; set; } = 0;
 
     [JsonPropertyName("落点内缩_格")]
     public int LandingInsetTiles { get; set; } = 2;
 
-    /// <summary>
-    /// 切片间距（格）。>0 时启用「切片模式」落点：
-    /// 目标落点 = 源坐标 ∓ 切片间距，保证换乘前后【大地图坐标一致】，画面不跳。
-    /// （不重叠的切片之间，对应坐标是负数，必然断裂；重叠切分 + 这个间距才能连续。）
-    /// 东向传送用减法，西向用加法。0 = 关闭，退回按对方陆地边缘落点。
-    /// </summary>
+    /// <summary>兼容旧配置。落点按邻图可达边界计算。</summary>
     [JsonPropertyName("切片间距_格")]
     public int SliceDeltaTiles { get; set; }
+
+    // World sync is opt-in. The named middle world is preferred while active.
+    [JsonPropertyName("昼夜天气基准世界")]
+    public string ReferenceWorld { get; set; } = "";
+    [JsonPropertyName("同步昼夜")]
+    public bool SyncClock { get; set; }
+    [JsonPropertyName("同步天气")]
+    public bool SyncWeather { get; set; }
+    [JsonPropertyName("同步击败进度")]
+    public bool SyncProgress { get; set; }
+    [JsonPropertyName("同步原版困难转化")]
+    public bool SyncHardmode { get; set; }
+
+    [JsonIgnore]
+    public bool SyncEnabled => SyncClock || SyncWeather || SyncProgress || SyncHardmode;
 
     // ===== 运维开关 =====
 

@@ -79,8 +79,6 @@ public sealed class EdgeTransferManager
                 (inset, y) => HasFloor(target, At(inset, y), player.width, player.height));
             var destination = At(spot.Inset, spot.Y);
             if (!IsPositionInBounds(target, destination, player.width, player.height)) continue;
-            if (!IsPositionClear(target, destination, player.width, player.height))
-                Warn(server.Name + "->" + target.Name + ":sameY-solid", "附近无可用落点，保持原高度换乘，不修改方块。");
             var velocity = SeamMotion.Velocity(player.velocity, previous?.Velocity ?? player.velocity, east,
                 previous == null ? long.MaxValue : now - previous.At, east ? player.controlRight : player.controlLeft);
             var operation = new PendingTransfer { Source = server, Target = target, Owner = player, OwnerTS = ts, Socket = socket,
@@ -163,9 +161,9 @@ public sealed class EdgeTransferManager
         if (!IsPositionInBounds(server, p.Position, player.width, player.height)) { Remove(who, p); return; }
         // One target-tick landing after the actual native spawn completion. No added 25/50ms delay.
         p.LandingAttempts++; p.LastLandingAt = now;
-        p.OwnerTS.SendTileSquareCentered((int)(p.Position.X / 16), (int)(p.Position.Y / 16), 15);
-        if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
         server.RemoteClient.CheckSection(who, p.Position, 1);
+        if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
+        p.OwnerTS.SendTileSquareCentered((int)(p.Position.X / 16), (int)(p.Position.Y / 16), 15);
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
         player.Teleport(server, p.Position, 6, 0);
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
@@ -238,14 +236,17 @@ public sealed class EdgeTransferManager
     public List<string> Describe() => [
         "世界链: " + string.Join(" — ", Config.WorldChain),
         $"启用={Config.Enabled} · 活动边界接触触发 · 对侧内缩{Math.Clamp(Config.LandingInsetTiles, 1, 2)}格 · 同Y/惯性保留",
-        $"地面优先，上下各查 {Math.Clamp(Config.GroundSearchTiles, 10, 20)} 格，空中或无落点保持原高度",
-        "等待原生spawn完成→目标tick单次落点→客户端位置确认；不承诺零延迟",
+        $"地面优先，上下各查 {Math.Clamp(Config.GroundSearchTiles, 10, 20)} 格，空中同高优先，全堵仍同高换乘",
+        $"环形={Config.Loop} · 昼夜={Config.SyncClock} · 天气={Config.SyncWeather} · BOSS={Config.SyncProgress} · 困难转化={Config.SyncHardmode}",
         .. Config.WorldChain.Select(n => { var s = UnifiedServerCoordinator.Servers.FirstOrDefault(w => w.Name == n && w.IsRunning); return n + (s == null ? "：未运行" : $"：{s.Main.maxTilesX}×{s.Main.maxTilesY}"); })
     ];
     public List<string> Validate(bool includeRuntime = true)
     {
         List<string> warnings = [];
         if (Config.WorldChain.Count < 2 || Config.WorldChain.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Config.WorldChain.Count) warnings.Add("世界链不足或存在重复名称。");
+        if (Config.SyncEnabled
+            && (Config.WorldChain.Count != 3 || !string.Equals(Config.WorldChain[1], Config.ReferenceWorld, StringComparison.OrdinalIgnoreCase)))
+            warnings.Add("同步需要西、中、东三个世界，基准世界必须为世界链第二项。");
         if (Config.TriggerMarginTiles != 0) warnings.Add("本版固定接触触发，旧提前触发余量不再应用。");
         if (Config.LandingInsetTiles is < 1 or > 2) warnings.Add("落点内缩限定为1–2格。");
         if (includeRuntime) foreach (var n in Config.WorldChain)

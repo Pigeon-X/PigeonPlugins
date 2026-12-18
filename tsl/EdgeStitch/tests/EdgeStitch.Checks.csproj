@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Core/ClockPolicy.cs" Link="ClockPolicy.cs"/>
     <Compile Include="../Core/LandingSearch.cs" Link="LandingSearch.cs"/>
   </ItemGroup>
 </Project>

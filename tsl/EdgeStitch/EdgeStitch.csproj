@@ -5,8 +5,9 @@
     <PropertyGroup>
         <AssemblyName>EdgeStitch</AssemblyName>
         <RootNamespace>EdgeStitch</RootNamespace>
-        <Version>1.3.1</Version>
+        <Version>1.4.0</Version>
     </PropertyGroup>
 
+    <ItemGroup><ProjectReference Include="../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" /></ItemGroup>
     <ItemGroup><Compile Remove="tests/**/*.cs" /><EmbeddedResource Include="manifest.json" /></ItemGroup>
 </Project>

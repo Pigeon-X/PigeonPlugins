@@ -22,10 +22,13 @@ namespace EdgeStitch;
 ///   - UnifiedServerCoordinator.TransferPlayerToServer(byte plr, ServerContext to)
 ///     （plr 是客户端索引；必须在源世界的 update 线程上调用）
 /// </summary>
-[PluginMetadata("EdgeStitch", "1.3.1", "星梦", "活动边界接触换乘：对侧1-2格、地面优先，无地面同Y、保留惯性，等待真实spawn确认")]
+[PluginMetadata("EdgeStitch", "1.4.0", "Pigeon-X / 星梦", "边界接触换乘、地面优先、原高度回退，可选三图时间天气和通关同步")]
 public sealed class EdgeStitchPlugin : BasePlugin
 {
     private readonly EdgeTransferManager _manager = new();
+    private readonly WorldSync _sync = new();
+    private SharedUnlocks? _unlocks;
+    private SyncPulse? _pulse;
     private string _configPath = "";
 
     public override int InitializationOrder => TShock.Order + 1;
@@ -46,6 +49,8 @@ public sealed class EdgeStitchPlugin : BasePlugin
         _configPath = Path.Combine(configRegistrar.Directory, "EdgeStitch.json");
         _manager.Config = EdgeStitchConfig.Load(_configPath);
 
+        _unlocks = new SharedUnlocks(_sync, _manager);
+        _pulse = new SyncPulse(_manager, _sync);
         UnifierApi.EventHub.Game.PostUpdate.Register(OnPostUpdate, HandlerPriority.Normal);
         UnifierApi.EventHub.Coordinator.PostServerTransfer.Register(OnPostServerTransfer, HandlerPriority.VeryHigh);
         UnifierApi.EventHub.Netplay.LeaveEvent.Register(OnServerLeave, HandlerPriority.Normal);
@@ -67,6 +72,8 @@ public sealed class EdgeStitchPlugin : BasePlugin
         if (disposing)
         {
             UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnPostUpdate);
+            _pulse?.Dispose();
+            _unlocks?.Dispose();
             UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnPostServerTransfer);
             UnifierApi.EventHub.Netplay.LeaveEvent.UnRegister(OnServerLeave);
             NetPacketHandler.UnRegister<SpawnPlayer>(OnSpawnPacket);
@@ -78,7 +85,10 @@ public sealed class EdgeStitchPlugin : BasePlugin
     }
 
     private void OnPostUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
-        => _manager.OnPostUpdate(args.Content.Server);
+    {
+        var server = args.Content.Server;
+        _manager.OnPostUpdate(server);
+    }
 
     private void OnPostServerTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
         => _manager.OnPostServerTransfer(ref args);

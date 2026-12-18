@@ -22,4 +22,24 @@ foreach (int inset in new[]{1, 2})
     Expect(LandingSearch.Choose(y, 42, inset, true, 20, (_, _) => true, (_, py) => py == y + 32 || py == y - 48), inset, y + 32);
     Expect(LandingSearch.Choose(y, 42, inset, true, 20, (_, _) => true, (_, py) => py == y + 16 || py == y - 16), inset, y - 16);
 }
+// Reproduction from live: player feet between rows, both leading columns buried below sand at tile 472.
+foreach (bool grounded in new[]{false,true})
+    Expect(LandingSearch.Choose(475.88f * 16, 42, 1, grounded, 20,
+        (_, py) => py + 42 <= 472 * 16, (_, py) => py + 42 == 472 * 16), 1, 472 * 16 - 42);
 Console.WriteLine($"{checks} landing checks passed");
+for (int mask = 0; mask < 8; ++mask)
+{
+    int actual = ClockPolicy.Source(mask & 1, mask & 2, mask & 4);
+    int expected = new[] { 1, 0, 1, 1, 2, 0, 1, 1 }[mask];
+    if (actual != expected) throw new Exception($"Clock source {mask} -> {actual}");
+}
+foreach (bool day in new[] { true, false })
+{
+    int end = day ? 54000 : 32400;
+    if (ClockPolicy.ShouldCorrect(day, end - 5, !day, 4)
+        || ClockPolicy.ShouldCorrect(!day, 4, day, end - 5)
+        || !ClockPolicy.ShouldCorrect(day, end - 120, !day, 4)
+        || !ClockPolicy.ShouldCorrect(day, 1, day, 55))
+        throw new Exception("Transition guard");
+}
+Console.WriteLine("16 clock checks passed");
