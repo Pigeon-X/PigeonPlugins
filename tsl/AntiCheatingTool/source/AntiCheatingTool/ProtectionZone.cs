@@ -32,8 +32,10 @@ public static class ProtectionZone
         return false;
     }
 
-    private static bool ContainsTile(ServerContext server, int x, int y, Protection protection)
-        => CompatWorld.ContainsTile(server.Main.spawnTileX, server.Main.spawnTileY, x, y, protection);
+    internal static bool ContainsTile(ServerContext server, int x, int y, Protection protection)
+        => (string.IsNullOrEmpty(protection.WorldName) || server.Name == protection.WorldName)
+            && CompatWorld.ContainsTile(server.Main.spawnTileX, protection.UseSurface
+                ? (int)server.Main.worldSurface : server.Main.spawnTileY, x, y, protection);
 
     public static string Describe(Config cfg, TSPlayer player = null)
     {
@@ -41,7 +43,7 @@ public static class ProtectionZone
         var server = Current(player);
         var center = server is { IsRunning: true }
             ? $"{server.Name} 出生点({server.Main.spawnTileX},{server.Main.spawnTileY})"
-            : "按各世界实际出生点";
+            : string.IsNullOrEmpty(p.WorldName) ? "各图出生点" : p.WorldName + " 出生点";
         return $"{center} 地上±{p.SpawnXRadius} 天空保护:{(p.SkyToSurface ? "是" : "否")} " +
             $"地下±{p.UndergroundXRadius} 深{p.UndergroundDepth}";
     }

@@ -11,8 +11,8 @@ using UnifierTSL.Plugins;
 
 namespace AntiCheatingTool;
 
-[PluginMetadata("AntiCheatingTool", "2.1.0.1", "yu", "出生点保护区拓展版")]
-public class AntiCheatingToolPlugin : TerrariaPlugin
+[PluginMetadata("AntiCheatingTool", "2.1.2.0", "yu", "出生点保护区拓展版")]
+public partial class AntiCheatingToolPlugin : TerrariaPlugin
 {
 	private const int MaxPlayers = 256;
 
@@ -32,9 +32,9 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 
 	public override string Author => "yu";
 
-	public override Version Version => new Version(2, 1, 0, 1);
+	public override Version Version => new Version(2, 1, 2, 0);
 
-	public override string Description => "出生点保护区拓展版：弹幕/召唤拦截 + 炸弹恢复掉落物 + 防物品洪水 + 多箱保护";
+	public override string Description => "出生点保护区拓展版：弹幕/召唤拦截 + 地表防爆 + 防物品洪水 + 多箱保护";
 
 	public Config CurrentConfig => _config;
 
@@ -58,17 +58,13 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 
 	public override void Initialize()
 	{
-		//IL_00c8: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00e8: Expected Obj, but got Unknown
-		//IL_00e3: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00e9: Expected Obj, but got Unknown
 		_config = Config.Load();
 		RebuildSets();
+		ServerApi.Attach();
+		AttachProtection();
 		ServerApi.Hooks.ServerJoin.Register(this, OnServerJoin);
 		ServerApi.Hooks.ServerLeave.Register(this, OnServerLeave);
 		ServerApi.Hooks.NetGetData.Register(this, OnNetGetData);
-		ServerApi.Hooks.NpcStrike.Register(this, OnNpcStrike);
-		ServerApi.Hooks.ProjectileAIUpdate.Register(this, OnProjectileAIUpdate);
 		CompatGetDataHandlers.ItemDrop += OnItemDrop;
 		List<Command> chatCommands = Commands.ChatCommands;
 		Command val = new Command("ac.admin", (CommandDelegate)OnAcCommand, new string[2] { "ac", "anticheat" });
@@ -83,11 +79,11 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 	{
 		if (disposing)
 		{
+			DetachProtection();
+			ServerApi.Detach();
 			ServerApi.Hooks.ServerJoin.Deregister(this, OnServerJoin);
 			ServerApi.Hooks.ServerLeave.Deregister(this, OnServerLeave);
 			ServerApi.Hooks.NetGetData.Deregister(this, OnNetGetData);
-			ServerApi.Hooks.NpcStrike.Deregister(this, OnNpcStrike);
-			ServerApi.Hooks.ProjectileAIUpdate.Deregister(this, OnProjectileAIUpdate);
 			CompatGetDataHandlers.ItemDrop -= OnItemDrop;
 		}
 	}
@@ -128,14 +124,6 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 
 	private void OnNetGetData(GetDataEventArgs args)
 	{
-		//IL_006d: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0074: Invalid comparison between Unknown and I4
-		//IL_0099: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00a0: Invalid comparison between Unknown and I4
-		//IL_00a3: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00aa: Invalid comparison between Unknown and I4
-		//IL_00e8: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00ef: Invalid comparison between Unknown and I4
 		Config config = _config;
 		if (args.Msg == null)
 		{
@@ -153,7 +141,7 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 		}
 		if ((int)args.MsgID == 13)
 		{
-			HandleZoneTip(config, val);
+			if (config.Protection.ShowEnterTip || config.Protection.ShowLeaveTip) HandleZoneTip(config, val);
 			return;
 		}
 		if (config.Features.EnableMultiChestProtect && ((int)args.MsgID == 33 || (int)args.MsgID == 31))
@@ -164,11 +152,10 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 				return;
 			}
 		}
-		if (config.Features.EnableNoSummon && (int)args.MsgID == 61 && ProtectionZone.ContainsPlayer(val, config))
+		if (config.Features.EnableNoSummon && ((int)args.MsgID is 61 or 113) && ProtectionZone.ContainsPlayer(val, config))
 		{
 			((HandledEventArgs)args).Handled = true;
-			LogWarn(val.Name + "试图在出生点保护区内召唤");
-			AddViolation(_summonViolations, config.NoSummon.Rule, config.NoSummon.KickTip, val.Index);
+			Notice(val.GetCurrentServer(), val.Index, "手动召唤");
 		}
 	}
 
@@ -194,8 +181,6 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 
 	private static void HandleChestProtection(Config cfg, GetDataEventArgs args, TSPlayer plr)
 	{
-		//IL_000e: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0015: Invalid comparison between Unknown and I4
 		int maxOpenChests = cfg.MultiChestProtect.MaxOpenChests;
 		if ((int)args.MsgID == 33)
 		{
@@ -210,7 +195,7 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 			{
 				return;
 			}
-			if (num == -1)
+			if (num == -1 || num == plr.ActiveChest)
 			{
 				return;
 			}
@@ -223,79 +208,8 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 		}
 	}
 
-	private void OnNpcStrike(NpcStrikeEventArgs args)
-	{
-		Config config = _config;
-		if (!config.Features.EnableNoSummon || args.Npc == null || !args.Npc.active || !_npcSet.Contains(args.Npc.netID) || args.Player == null)
-		{
-			return;
-		}
-		int whoAmI = ((Entity)args.Player).whoAmI;
-		if (whoAmI >= 0 && whoAmI < TShock.Players.Length)
-		{
-			TSPlayer val = TShock.Players[whoAmI];
-			if (val != null && !string.IsNullOrEmpty(val.Name) && ProtectionZone.ContainsPlayer(val, config))
-			{
-				args.Damage = 0;
-				((HandledEventArgs)args).Handled = true;
-				args.Npc.active = false;
-				LogWarn(val.Name + "试图在出生点保护区内召唤");
-				AddViolation(_summonViolations, config.NoSummon.Rule, config.NoSummon.KickTip, val.Index);
-			}
-		}
-	}
-
-	private void OnProjectileAIUpdate(ProjectileAiUpdateEventArgs args)
-	{
-		//IL_0118: Unknown result type (might be due to invalid IL or missing references)
-		//IL_012c: Unknown result type (might be due to invalid IL or missing references)
-		Config config = _config;
-		if (!config.Features.EnableNoSummon)
-		{
-			return;
-		}
-		Projectile projectile = args.Projectile;
-		if (projectile != null && projectile.active && _projSet.Contains(projectile.type) && ProtectionZone.ContainsProjectile(projectile, config))
-		{
-			((HandledEventArgs)args).Handled = true;
-			int owner = projectile.owner;
-			TSPlayer val = ((owner >= 0 && owner < TShock.Players.Length) ? TShock.Players[owner] : null);
-			bool flag = val != null && !string.IsNullOrEmpty(val.Name);
-			bool flag2 = false;
-			if (config.BombHandling.Enabled && string.Equals(config.BombHandling.Mode, "RevertItem", StringComparison.OrdinalIgnoreCase) && BombRevert.TryGetItemId(config, projectile.type, out var itemId))
-			{
-				BombRevert.RevertToItem(projectile, itemId);
-				flag2 = true;
-			}
-			if (!flag2)
-			{
-				BombRevert.RemoveSilently(projectile);
-			}
-			int num = (int)(((Entity)projectile).Center.X / 16f);
-			int num2 = (int)(((Entity)projectile).Center.Y / 16f);
-			string text = (flag ? val.Name : "未知");
-			string text2 = (flag2 ? "已把炸弹恢复成掉落物" : "已拦截该弹幕");
-			_003C_003Ey__InlineArray4<object> buffer = default;
-			buffer[0] = text;
-			buffer[1] = num;
-			buffer[2] = num2;
-			buffer[3] = text2;
-			LogWarn(string.Format("{0} 疑似在保护区内({1},{2})使用炸药，{3}", (ReadOnlySpan<object?>)buffer));
-			if (flag)
-			{
-				AddViolation(_summonViolations, config.NoSummon.Rule, config.NoSummon.KickTip, val.Index);
-			}
-		}
-	}
-
 	private void OnItemDrop(object sender, ItemDropEventArgs e)
 	{
-		//IL_0044: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0049: Unknown result type (might be due to invalid IL or missing references)
-		//IL_005a: Unknown result type (might be due to invalid IL or missing references)
-		//IL_005e: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0065: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00c8: Unknown result type (might be due to invalid IL or missing references)
 		Config config = _config;
 		if (!config.Features.EnableAntiItemFlood)
 		{
@@ -364,20 +278,10 @@ public class AntiCheatingToolPlugin : TerrariaPlugin
 	{
 		Config config = _config;
 		p.SendInfoMessage("==== AntiCheatingTool 状态 ====");
-		p.SendInfoMessage("弹幕召唤拦截: " + OnOff(config.Features.EnableNoSummon) + " | 防物品洪水: " + OnOff(config.Features.EnableAntiItemFlood) + " | 多箱保护: " + OnOff(config.Features.EnableMultiChestProtect));
+		p.SendInfoMessage("手动召唤拦截: " + OnOff(config.Features.EnableNoSummon) + " | 防物品洪水: " + OnOff(config.Features.EnableAntiItemFlood) + " | 多箱保护: " + OnOff(config.Features.EnableMultiChestProtect));
 		p.SendInfoMessage("保护区: " + ProtectionZone.Describe(config, p));
-		p.SendInfoMessage("弹幕拦截表: " + _projSet.Count + " 个 | 召唤物拦截表: " + _npcSet.Count + " 个");
-		string text;
-		if (config.BombHandling.Enabled)
-		{
-			text = (string.Equals(config.BombHandling.Mode, "RevertItem", StringComparison.OrdinalIgnoreCase) ? "恢复掉落物" : "封印弹幕");
-		}
-		else
-		{
-			text = "已关闭";
-		}
-		p.SendInfoMessage("炸弹处理: " + text);
-		p.SendInfoMessage("违规计数: 召唤拦截 " + (config.NoSummon.Rule.Enabled ? (config.NoSummon.Rule.WindowSeconds + "秒内" + config.NoSummon.Rule.Threshold + "次") : "关闭") + " | 物品洪水 " + (config.AntiItemFlood.Rule.Enabled ? (config.AntiItemFlood.Rule.WindowSeconds + "秒内" + config.AntiItemFlood.Rule.Threshold + "次") : "关闭"));
+		p.SendInfoMessage("地形防爆: " + OnOff(config.BombHandling.Enabled) + " | 召唤物拦截表: " + _npcSet.Count + " 个");
+		p.SendInfoMessage("普通保护误触不踢出 | 物品洪水 " + (config.AntiItemFlood.Rule.Enabled ? (config.AntiItemFlood.Rule.WindowSeconds + "秒内" + config.AntiItemFlood.Rule.Threshold + "次") : "关闭"));
 	}
 
 	private void ToggleFeature(TSPlayer p, string name)

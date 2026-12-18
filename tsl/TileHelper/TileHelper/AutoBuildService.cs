@@ -108,7 +108,8 @@ public class AutoBuildService
             state.LastResult = "pending";
             _state.Save();
 
-            if (_cfg.ProtectSec3Regions && !TShock.Regions.AddRegion(x, y, buffer.Width, buffer.Height, region, "Server", worldId))
+            // Region.InArea includes both endpoints. Store the coordinate deltas.
+            if (_cfg.ProtectSec3Regions && !TShock.Regions.AddRegion(x, y, buffer.Width - 1, buffer.Height - 1, region, "Server", worldId))
                 throw new IOException("创建保护区域失败，未粘贴");
             Sec3Paster.Paste(world, buffer, x, y, rule.Overwrite);
             if (rule.AlignGround) world.Main.spawnTileY = ground;

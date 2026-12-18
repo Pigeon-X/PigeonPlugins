@@ -15,6 +15,9 @@ public static class ConfigText
 		["EnableAntiItemFlood"] = "启用防物品洪水",
 		["EnableMultiChestProtect"] = "启用多箱保护",
 		["Protection"] = "保护区",
+		["WorldName"] = "限定世界",
+		["BuildingRegion"] = "出生建筑区域",
+		["UseSurface"] = "按世界地表",
 		["SpawnXRadius"] = "地上半径",
 		["SkyToSurface"] = "保护天空到地表",
 		["UndergroundDepth"] = "地下深度",
@@ -358,7 +361,7 @@ public static class ConfigText
 		stringBuilder.AppendLine();
 		stringBuilder.AppendLine("  // ==================== 功能总开关 ====================");
 		stringBuilder.AppendLine("  \"功能开关\": {");
-		stringBuilder.AppendLine("    // 保护区内的炸药 / 危险弹幕拦截 + 召唤拦截，关掉后这些判定全部不生效");
+		stringBuilder.AppendLine("    // 手动召唤拦截开关。地形防爆由炸弹处理开关独立控制。");
 		stringBuilder.AppendLine("    \"启用弹幕召唤拦截\": " + Bool(c.Features.EnableNoSummon) + ",");
 		stringBuilder.AppendLine("    // 玩家把物品丢到离自己很远的地方（物品洪水刷屏）时处理");
 		stringBuilder.AppendLine("    \"启用防物品洪水\": " + Bool(c.Features.EnableAntiItemFlood) + ",");
@@ -371,6 +374,9 @@ public static class ConfigText
 		stringBuilder.AppendLine("  //  地下段：地表往下「地下深度」格，宽 2×地下半径");
 		stringBuilder.AppendLine("  \"保护区\": {");
 		stringBuilder.AppendLine("    // 出生点左右各多少格（地上 + 天空部分）");
+		stringBuilder.AppendLine("    \"限定世界\": " + Q(c.Protection.WorldName) + ",");
+		stringBuilder.AppendLine("    \"出生建筑区域\": " + Q(c.Protection.BuildingRegion) + ",");
+		stringBuilder.AppendLine("    \"按世界地表\": " + Bool(c.Protection.UseSurface) + ",");
 		stringBuilder.AppendLine("    \"地上半径\": " + c.Protection.SpawnXRadius + ",");
 		stringBuilder.AppendLine("    // true = 出生点上空（天空到地表）整根柱子都保护；false = 只保护地下部分");
 		stringBuilder.AppendLine("    \"保护天空到地表\": " + Bool(c.Protection.SkyToSurface) + ",");
@@ -395,7 +401,7 @@ public static class ConfigText
 		stringBuilder.AppendLine("    \"拦截弹幕\": " + IntArray(c.NoSummon.Projs) + ",");
 		stringBuilder.AppendLine("    // 在保护区内击打这些 NPC 会被取消（661 = 棱彩蝶，打死它会召唤光之女皇）");
 		stringBuilder.AppendLine("    \"拦截召唤物\": " + IntArray(c.NoSummon.SummonNpcs) + ",");
-		stringBuilder.AppendLine("    // 计数在「时间窗秒」内到达「触发次数」就按「踢出理由」踢人");
+		stringBuilder.AppendLine("    // 召唤误触只记录后台日志。以下旧计数与踢出字段仅留档。");
 		stringBuilder.AppendLine("    \"违规计数\": { \"启用\": " + Bool(c.NoSummon.Rule.Enabled) + ", \"触发次数\": " + c.NoSummon.Rule.Threshold + ", \"时间窗秒\": " + c.NoSummon.Rule.WindowSeconds + " },");
 		stringBuilder.AppendLine("    \"踢出理由\": " + Q(c.NoSummon.KickTip));
 		stringBuilder.AppendLine("  },");
@@ -418,9 +424,8 @@ public static class ConfigText
 		stringBuilder.AppendLine("  },");
 		stringBuilder.AppendLine();
 		stringBuilder.AppendLine("  // ==================== 炸弹处理 ====================");
-		stringBuilder.AppendLine("  //  在保护区内检测到「拦截弹幕」列表里的弹幕时怎么处理：");
-		stringBuilder.AppendLine("  //    恢复掉落物 = 不引爆，直接把炸弹变回地上的掉落物（玩家能捡回来）");
-		stringBuilder.AppendLine("  //    封印弹幕   = 直接让弹幕消失，不掉落任何东西（原插件的行为）");
+		stringBuilder.AppendLine("  //  启用后按受影响的图块保护地形，保留战斗伤害和正常掉落。");
+		stringBuilder.AppendLine("  //    旧处理方式及弹幕转物品表仅留档。");
 		stringBuilder.AppendLine("  \"炸弹处理\": {");
 		stringBuilder.AppendLine("    \"启用\": " + Bool(c.BombHandling.Enabled) + ",");
 		stringBuilder.AppendLine("    \"处理方式\": " + Q(CnValue("Mode", c.BombHandling.Mode)) + ",");
@@ -448,7 +453,7 @@ public static class ConfigText
 	private static void AppendProjComment(StringBuilder sb)
 	{
 		sb.AppendLine("  // ==================== 禁止召唤 / 危险弹幕 ====================");
-		sb.AppendLine("  //  拦截弹幕：原配置去重后共 " + ProjNames.Count + " 个，格式 [ 弹幕ID(名字) ]");
+		sb.AppendLine("  //  旧弹幕清单仅留档：原配置去重后共 " + ProjNames.Count + " 个，格式 [ 弹幕ID(名字) ]");
 		List<string> list = new List<string>();
 		foreach (KeyValuePair<int, string> projName in ProjNames)
 		{

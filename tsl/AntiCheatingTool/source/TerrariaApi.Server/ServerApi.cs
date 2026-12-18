@@ -29,60 +29,47 @@ public static class ServerApi
 		public static readonly HookManager<GreetPlayerEventArgs> NetGreetPlayer = new HookManager<GreetPlayerEventArgs>();
 	}
 
-	static ServerApi()
+	internal static void Attach()
 	{
-		//IL_000c: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0016: Expected Obj, but got Unknown
-		//IL_0022: Unknown result type (might be due to invalid IL or missing references)
-		//IL_002c: Expected Obj, but got Unknown
-		PlayerHooks.PlayerPostLogin += (PlayerPostLoginEventArgs args) =>
-		{
-			if (((args != null) ? args.Player : null) != null)
-			{
-				Hooks.ServerJoin.Invoke(new JoinEventArgs
-				{
-					Who = args.Player.Index
-				});
-			}
-		};
-		PlayerHooks.PlayerLogout += (PlayerLogoutEventArgs args) =>
-		{
-			if (((args != null) ? args.Player : null) != null)
-			{
-				Hooks.ServerLeave.Invoke(new LeaveEventArgs
-				{
-					Who = args.Player.Index
-				});
-			}
-		};
-		NetPacketHandler.ProcessPacketEvent.Register((ReadonlyEventDelegate<ProcessPacketEvent>)OnRawPacket, (HandlerPriority)0, (FilterEventOption)1);
-		UnifierApi.EventHub.Game.GamePostInitialize.Register((ReadonlyEventNoCancelDelegate<ServerEvent>)OnGamePostInitialize, (HandlerPriority)50);
+		PlayerHooks.PlayerPostLogin += Login;
+		PlayerHooks.PlayerLogout += Logout;
+		NetPacketHandler.ProcessPacketEvent.Register(OnRawPacket, HandlerPriority.Highest);
 	}
 
-	private static void OnGamePostInitialize(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
+	internal static void Detach()
 	{
-		//IL_000c: Unknown result type (might be due to invalid IL or missing references)
-		Hooks.GamePostInitialize.Invoke(args.Content);
+		PlayerHooks.PlayerPostLogin -= Login;
+		PlayerHooks.PlayerLogout -= Logout;
+		NetPacketHandler.ProcessPacketEvent.UnRegister(OnRawPacket);
 	}
+
+	private static void Login(PlayerPostLoginEventArgs args) =>
+		Hooks.ServerJoin.Invoke(new JoinEventArgs { Who = args.Player.Index });
+
+	private static void Logout(PlayerLogoutEventArgs args) =>
+		Hooks.ServerLeave.Invoke(new LeaveEventArgs { Who = args.Player.Index });
+
+	internal static bool IsSummon(short type) => type > 0 || (type >= -8 && type <= -1) || type == -10 || type == -16 || type == -19;
 
 	private static void OnRawPacket(ref ReadonlyEventArgs<ProcessPacketEvent> args)
 	{
-		//IL_0007: Unknown result type (might be due to invalid IL or missing references)
-		//IL_000c: Unknown result type (might be due to invalid IL or missing references)
-		//IL_000d: Unknown result type (might be due to invalid IL or missing references)
-		//IL_000e: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0014: Invalid comparison between Unknown and I4
-		ProcessPacketEvent content = args.Content;
-		if ((int)content.EventType != 1)
-		{
-			return;
-		}
+		var content = args.Content;
 		ReadOnlySpan<byte> rawData = content.RawData;
-		if (rawData.Length >= 3)
+		if (rawData.Length < 3) return;
+		// Stop manual boss/invasion requests before TShock announces them.
+		// Licenses and permanent world upgrades also use packet 61.
+		if (rawData[0] is 61 or 113)
+		{
+			if (content.EventType != ProcessPacketEventType.BeforeAllLogic || rawData.Length < 5) return;
+			short type = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(rawData[3..]);
+			if (rawData[0] == 61 && !IsSummon(type)) return;
+		}
+		else if (content.EventType != ProcessPacketEventType.BeforeAllLogic) return;
+		if (rawData[0] is 13 or 21 or 31 or 33 or 61 or 113)
 		{
 			CompatMessageBuffer msg = new CompatMessageBuffer
 			{
-				readBuffer = rawData.ToArray(),
+				readBuffer = rawData[0] is 13 or 61 or 113 ? Array.Empty<byte>() : rawData.ToArray(),
 				whoAmI = content.Who
 			};
 			GetDataEventArgs e = new GetDataEventArgs
