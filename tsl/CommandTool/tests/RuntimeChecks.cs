@@ -116,6 +116,7 @@ internal static class RuntimeChecks
         catch(Exception e){check("真实图格实体和标牌保护断言组",false);Console.Error.WriteLine(e);}
         finally
         {
+            typeof(ServerContext).GetProperty("RunningThread")!.SetValue(source,null);
             TShock.Players[slot]=oldTs;UnifiedServerCoordinator.players[slot]=oldP;
             UnifiedServerCoordinator.globalClients[slot]=oldClient;
             SetRoute(slot,oldRoute);UnifiedServerCoordinator.RemoveServer(source);
@@ -126,7 +127,9 @@ internal static class RuntimeChecks
         var s=new ServerContext(name,new FixtureWorld(name),new Logger());
         s.Main.maxTilesX=400;s.Main.maxTilesY=400;s.Main.rightWorld=6400;s.Main.bottomWorld=6400;
         s.Main.tile=new TileCollection.DefaultTileCollection(400,400);
-        typeof(ServerContext).GetProperty("IsRunning")!.SetValue(s,true);return s;
+        typeof(ServerContext).GetProperty("IsRunning")!.SetValue(s,true);
+        typeof(ServerContext).GetProperty("RunningThread")!.SetValue(s,Thread.CurrentThread);
+        return s;
     }
     private static bool ThrowsArgument(Action action){try{action();return false;}catch(ArgumentException){return true;}}
     private static void Set(object o,string name,object? value)=>o.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public)!.SetValue(o,value);

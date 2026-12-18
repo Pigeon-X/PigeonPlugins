@@ -1,5 +1,8 @@
 using System.Collections.Immutable;
-using System.Timers;
+using UnifierTSL;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
+using UnifierTSL.Servers;
 using TShockAPI;
 using TShockAPI.Hooks;
 using UnifierTSL.PluginService;
@@ -12,8 +15,21 @@ public sealed class TeleportRequestPlugin : BasePlugin
 {
     private readonly bool[] _autoDeny = new bool[256];
     private readonly bool[] _autoAccept = new bool[256];
-    private readonly TPRequest[] _requests = new TPRequest[256];
-    private System.Timers.Timer? _timer;
+    private sealed record Request(TSPlayer Sender, TSPlayer Target, ServerContext World,
+        bool Here, long Interval, long Expires)
+    {
+        public long Next;
+        public bool Current => ReferenceEquals(GetPlayer(Sender.Index), Sender)
+            && ReferenceEquals(GetPlayer(Target.Index), Target)
+            && Sender.ConnectionAlive && Target.ConnectionAlive
+            && ReferenceEquals(Sender.GetCurrentServer(), World)
+            && ReferenceEquals(Target.GetCurrentServer(), World);
+    }
+
+    private volatile bool _running;
+    private readonly object _gate = new();
+    private readonly Dictionary<int, Request> _incoming = new();
+    private readonly Dictionary<ServerContext, long> _poll = new();
     private static Config _config = new();
 
     internal static string ConfigPath => Path.Combine(TShock.SavePath, "tpconfig.json");
@@ -23,21 +39,17 @@ public sealed class TeleportRequestPlugin : BasePlugin
         ImmutableArray<PluginInitInfo> priorInitializations,
         CancellationToken cancellationToken = default)
     {
-        for (var i = 0; i < _requests.Length; i++)
-            _requests[i] = new TPRequest();
 
         SetupConfig();
+        _running = true;
         RegisterCommands();
+        UnifierApi.EventHub.Netplay.SocketResetEvent.Register(OnReset, HandlerPriority.Normal);
 
+        UnifierApi.EventHub.Coordinator.PostServerTransfer.Register(OnTransfer, HandlerPriority.Normal);
         PlayerHooks.PlayerLogout += OnPlayerLogout;
         GeneralHooks.ReloadEvent += OnReload;
 
-        _timer = new System.Timers.Timer(Math.Max(1, _config.IntervalInSeconds) * 1000)
-        {
-            AutoReset = true,
-            Enabled = true
-        };
-        _timer.Elapsed += OnElapsed;
+        UnifierApi.EventHub.Game.PostUpdate.Register(OnUpdate, HandlerPriority.Normal);
 
         TShock.Log.Info("[TeleportRequest] UnifierTSL 版已加载。");
         return Task.CompletedTask;
@@ -45,19 +57,24 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     public override Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
+        if (!_running) return Task.CompletedTask;
+        _running = false;
+        UnifierApi.EventHub.Netplay.SocketResetEvent.UnRegister(OnReset);
+        UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnTransfer);
         PlayerHooks.PlayerLogout -= OnPlayerLogout;
         GeneralHooks.ReloadEvent -= OnReload;
 
-        if (_timer is not null)
-        {
-            _timer.Stop();
-            _timer.Elapsed -= OnElapsed;
-            _timer.Dispose();
-            _timer = null;
-        }
+        UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnUpdate);
+        Commands.ChatCommands.RemoveAll(c => ReferenceEquals(c.CommandDelegate.Target, this));
+        lock (_gate) { _incoming.Clear(); _poll.Clear(); }
+        Array.Clear(_autoDeny);
+        Array.Clear(_autoAccept);
 
         return Task.CompletedTask;
     }
+
+    public override ValueTask DisposeAsync(bool disposing) =>
+        disposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
 
     private void RegisterCommands()
     {
@@ -93,148 +110,140 @@ public sealed class TeleportRequestPlugin : BasePlugin
         });
     }
 
-    private void OnElapsed(object? sender, ElapsedEventArgs e)
+    private void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
     {
-        for (var i = 0; i < _requests.Length; i++)
+        var world = args.Content.Server;
+        long now = Environment.TickCount64;
+        List<Request>? due = null;
+        lock (_gate)
         {
-            var request = _requests[i];
-            if (request.timeout <= 0) continue;
-
-            var target = GetPlayer(request.dst);
-            var requester = GetPlayer(i);
-            if (target is null || requester is null)
+            if (_incoming.Count == 0 || _poll.GetValueOrDefault(world) > now) return;
+            _poll[world] = now + 100;
+            foreach (var r in _incoming.Values)
             {
-                request.timeout = 0;
+                if (!ReferenceEquals(r.World, world) || r.Next > now) continue;
+                r.Next = Math.Min(r.Expires, now + r.Interval);
+                (due ??= new()).Add(r);
+            }
+        }
+        if (due == null) return;
+        foreach (var r in due)
+        {
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_incoming.GetValueOrDefault(r.Target.Index), r)) continue;
+                if (!r.Current) { _incoming.Remove(r.Target.Index); continue; }
+                if (now >= r.Expires) _incoming.Remove(r.Target.Index);
+            }
+            if (now >= r.Expires)
+            {
+                r.Sender.SendErrorMessage("传送请求已超时。");
+                r.Target.SendInfoMessage($"玩家[{r.Sender.Name}]的传送请求已超时。");
                 continue;
             }
-
-            request.timeout--;
-            if (request.timeout == 0)
-            {
-                requester.SendErrorMessage("传送请求已超时。");
-                target.SendInfoMessage($"玩家[{requester.Name}]的传送请求已超时。");
-                continue;
-            }
-
-            var format = request.dir
+            var format = r.Here
                 ? "你被请求传送到玩家[{0}]的当前位置。({1}接受tp / {1}atp，或 {1}拒绝tp / {1}dtp)"
                 : "玩家[{0}]要求传送到你当前位置。({1}接受tp / {1}atp，或 {1}拒绝tp / {1}dtp)";
-            target.SendInfoMessage(string.Format(format, requester.Name, Commands.Specifier));
+            r.Target.SendInfoMessage(string.Format(format, r.Sender.Name, Commands.Specifier));
         }
+    }
+
+    private void RemoveSender(int slot)
+    {
+        foreach (var entry in _incoming)
+            if (entry.Value.Sender.Index == slot) _incoming.Remove(entry.Key);
+    }
+
+    private void OnTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
+    {
+        int index = args.Content.Who;
+        lock (_gate) { _incoming.Remove(index); RemoveSender(index); }
     }
 
     private void OnPlayerLogout(PlayerLogoutEventArgs e)
     {
-        var index = e.Player?.Index ?? -1;
+        if (e.Player != null && ReferenceEquals(GetPlayer(e.Player.Index), e.Player)) ClearPlayer(e.Player.Index);
+    }
+
+    private void OnReset(ref ReadonlyNoCancelEventArgs<SocketResetEvent> args) => ClearPlayer(args.Content.Who);
+
+    private void ClearPlayer(int index)
+    {
         if ((uint)index >= 256) return;
         _autoDeny[index] = false;
         _autoAccept[index] = false;
-        _requests[index].timeout = 0;
+        lock (_gate) { _incoming.Remove(index); RemoveSender(index); }
     }
 
-    private void TPA(CommandArgs e)
+    private void TPA(CommandArgs e) => RequestTransfer(e, false);
+    private void TPAHere(CommandArgs e) => RequestTransfer(e, true);
+
+    private void RequestTransfer(CommandArgs e, bool here)
     {
-        if (!TryFindTarget(e, out var target)) return;
-        if (target.Equals(e.Player))
+        if (!_running || !TryFindTarget(e, out var target)) return;
+        var sender = e.Player;
+        if (ReferenceEquals(target, sender))
         {
-            e.Player.SendErrorMessage("禁止向自己发送传送请求！");
+            sender.SendErrorMessage("禁止向自己发送传送请求！");
             return;
         }
-
-        if (!CanTeleportTo(e.Player, target))
+        var world = sender.GetCurrentServer();
+        if (world == null || !ReferenceEquals(world, target.GetCurrentServer()))
         {
-            e.Player.SendErrorMessage($"你无法传送到玩家[{target.Name}]。");
+            sender.SendErrorMessage("请先与目标玩家进入同一张地图。");
             return;
         }
-
-        if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(e.Player))
+        if (!CanTeleportTo(sender, target))
         {
-            TeleportAndNotify(e.Player, target);
+            sender.SendErrorMessage($"你无法传送到玩家[{target.Name}]。");
             return;
         }
-
-        if (IsTargetBusy(target.Index))
+        if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(sender))
         {
-            e.Player.SendErrorMessage($"玩家[{target.Name}]已被其他玩家发出传送请求。");
+            TeleportAndNotify(here ? target : sender, here ? sender : target);
             return;
         }
-
-        _requests[e.Player.Index].dir = false;
-        _requests[e.Player.Index].dst = (byte)target.Index;
-        _requests[e.Player.Index].timeout = _config.TimeoutCount + 1;
-        e.Player.SendSuccessMessage($"已成功向玩家[{target.Name}]发出传送请求。");
+        long interval = Math.Clamp(_config.IntervalInSeconds, 1, 86400) * 1000L;
+        long now = Environment.TickCount64;
+        var request = new Request(sender, target, world, here, interval,
+            now + (Math.Clamp(_config.TimeoutCount, 0, 86400) + 1L) * interval) { Next = now + interval };
+        lock (_gate)
+        {
+            if (_incoming.TryGetValue(target.Index, out var old) && old.Current && old.Expires > now)
+            {
+                sender.SendErrorMessage($"玩家[{target.Name}]已被其他玩家发出传送请求。");
+                return;
+            }
+            RemoveSender(sender.Index);
+            _incoming[target.Index] = request;
+        }
+        sender.SendSuccessMessage($"已成功向玩家[{target.Name}]发出传送请求。");
     }
 
-    private void TPAHere(CommandArgs e)
+    private Request? Take(TSPlayer target)
     {
-        if (!TryFindTarget(e, out var target)) return;
-        if (target.Equals(e.Player))
+        lock (_gate)
         {
-            e.Player.SendErrorMessage("禁止向自己发送传送请求！");
-            return;
+            if (_incoming.Remove(target.Index, out var r) && ReferenceEquals(r.Target, target)
+                && r.Current && r.Expires > Environment.TickCount64) return r;
         }
-
-        if (!CanTeleportTo(e.Player, target))
-        {
-            e.Player.SendErrorMessage($"你无法传送到玩家[{target.Name}]。");
-            return;
-        }
-
-        if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(e.Player))
-        {
-            TeleportAndNotify(target, e.Player);
-            return;
-        }
-
-        if (IsTargetBusy(target.Index))
-        {
-            e.Player.SendErrorMessage($"玩家[{target.Name}]已被其他玩家发出传送请求。");
-            return;
-        }
-
-        _requests[e.Player.Index].dir = true;
-        _requests[e.Player.Index].dst = (byte)target.Index;
-        _requests[e.Player.Index].timeout = _config.TimeoutCount + 1;
-        e.Player.SendSuccessMessage($"已成功向玩家[{target.Name}]发出传送请求。");
+        target.SendErrorMessage("你暂时没有收到其他玩家的传送请求。");
+        return null;
     }
 
     private void TPAccept(CommandArgs e)
     {
-        var requestIndex = FindRequestFor(e.Player.Index);
-        if (requestIndex < 0)
-        {
-            e.Player.SendErrorMessage("你暂时没有收到其他玩家的传送请求。");
-            return;
-        }
-
-        var request = _requests[requestIndex];
-        var requester = GetPlayer(requestIndex);
-        if (requester is null)
-        {
-            request.timeout = 0;
-            e.Player.SendErrorMessage("请求方已经离线。");
-            return;
-        }
-
-        var destination = request.dir ? requester : e.Player;
-        var source = request.dir ? e.Player : requester;
-        TeleportAndNotify(source, destination);
-        request.timeout = 0;
+        var r = Take(e.Player);
+        if (!_running || r == null || !r.Current || !CanTeleportTo(r.Sender, r.Target)) return;
+        TeleportAndNotify(r.Here ? r.Target : r.Sender, r.Here ? r.Sender : r.Target);
     }
 
     private void TPDeny(CommandArgs e)
     {
-        var requestIndex = FindRequestFor(e.Player.Index);
-        if (requestIndex < 0)
-        {
-            e.Player.SendErrorMessage("你暂时没有收到其他玩家的传送请求。");
-            return;
-        }
-
-        var requester = GetPlayer(requestIndex);
-        _requests[requestIndex].timeout = 0;
-        e.Player.SendSuccessMessage($"已拒绝玩家[{requester?.Name ?? "未知"}]的传送请求。");
-        requester?.SendErrorMessage($"玩家[{e.Player.Name}]拒绝你的传送请求。");
+        var r = Take(e.Player);
+        if (r == null) return;
+        e.Player.SendSuccessMessage($"已拒绝玩家[{r.Sender.Name}]的传送请求。");
+        r.Sender.SendErrorMessage($"玩家[{e.Player.Name}]拒绝你的传送请求。");
     }
 
     private void TPAutoDeny(CommandArgs e)
@@ -294,19 +303,6 @@ public sealed class TeleportRequestPlugin : BasePlugin
     private static bool HasOverride(TSPlayer player)
     {
         return player.Group?.HasPermission(Permissions.tpoverride) == true;
-    }
-
-    private bool IsTargetBusy(int targetIndex)
-    {
-        return _requests.Any(request => request.timeout > 0 && request.dst == targetIndex);
-    }
-
-    private int FindRequestFor(int playerIndex)
-    {
-        for (var i = 0; i < _requests.Length; i++)
-            if (_requests[i].timeout > 0 && _requests[i].dst == playerIndex)
-                return i;
-        return -1;
     }
 
     private static TSPlayer? GetPlayer(int index)

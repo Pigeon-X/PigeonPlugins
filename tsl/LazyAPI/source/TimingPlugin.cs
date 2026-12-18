@@ -3,6 +3,8 @@ using System.Diagnostics;
 using LazyAPI.Utility;
 using UnifierTSL;
 using UnifierTSL.Plugins;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
 
 namespace LazyAPI;
 
@@ -10,70 +12,55 @@ namespace LazyAPI;
 public sealed class TimingPlugin : BasePlugin
 {
     public override int InitializationOrder => 4;
-    private CancellationTokenSource? lifetime;
-    private Task clock = Task.CompletedTask;
+    private volatile bool running;
+    private long lastTick;
+    private int advancing;
 
     public override Task InitializeAsync(IPluginConfigRegistrar registrar,
         ImmutableArray<PluginInitInfo> previous, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (lifetime is not null) throw new InvalidOperationException("LazyAPI is already running.");
-        lifetime = new CancellationTokenSource();
-        clock = RunClockAsync(lifetime.Token);
+        if (running) throw new InvalidOperationException("LazyAPI is already running.");
+        lastTick = ClockTick();
+        running = true;
+        UnifierApi.EventHub.Game.PostUpdate.Register(OnTick, HandlerPriority.Normal);
+        UnifierApi.EventHub.Game.IdleUpdate.Register(OnTick, HandlerPriority.Normal);
         return Task.CompletedTask;
     }
 
-    private static async Task RunClockAsync(CancellationToken token)
+    private static long ClockTick() => (long)(Stopwatch.GetTimestamp() * (60d / Stopwatch.Frequency));
+
+    private void OnTick(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
     {
-        // UTSL drains dispatcher queues even when an idle world skips Main.Update.
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(16));
-        var elapsed = Stopwatch.StartNew();
-        long previousTick = 0;
-        void Advance()
+        if (!running) return;
+        // One clock for the whole process. Follow the first running world through idle and handover.
+        foreach (var world in UnifiedServerCoordinator.Servers)
         {
-            long currentTick = (long)(elapsed.Elapsed.TotalSeconds * 60);
-            // Allow for dispatcher latency without replaying a long stall.
-            long due = Math.Min(4, currentTick - previousTick);
-            previousTick = currentTick;
-            for (long i = 0; i < due && !token.IsCancellationRequested; i++)
-                TimingUtils.Advance(error => UnifierApi.Logger.Error($"LazyAPI scheduled action failed: {error}"));
-        }
-        try
-        {
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            if (!world.IsRunning || world.Netplay.Disconnect) continue;
+            if (!ReferenceEquals(world, args.Content.Server) || Interlocked.Exchange(ref advancing, 1) != 0) return;
+            try
             {
-                var server = UnifiedServerCoordinator.Servers.FirstOrDefault(s => s.IsRunning && !s.Netplay.Disconnect);
-                if (server is null)
-                {
-                    previousTick = (long)(elapsed.Elapsed.TotalSeconds * 60);
-                    continue;
-                }
-                try
-                {
-                    await server.Dispatcher.InvokeAsync(Advance, token).WaitAsync(token).ConfigureAwait(false);
-                }
-                catch (ObjectDisposedException) { /* The next tick selects a remaining world. */ }
-                catch (InvalidOperationException) when (!server.IsRunning || server.Netplay.Disconnect) { }
+                long now = ClockTick();
+                long due = Math.Min(4, now - lastTick);
+                lastTick = now;
+                for (long i = 0; running && i < due; i++)
+                    TimingUtils.Advance(error => UnifierApi.Logger.Error($"LazyAPI scheduled action failed: {error}"));
             }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-    }
-
-    public override async Task ShutdownAsync(CancellationToken cancellationToken = default)
-    {
-        if (lifetime is null) return;
-        lifetime.Cancel();
-        try { await clock.ConfigureAwait(false); }
-        finally
-        {
-            TimingUtils.Clear();
-            lifetime.Dispose();
-            lifetime = null;
+            finally { Volatile.Write(ref advancing, 0); }
+            return;
         }
     }
 
-    public override ValueTask DisposeAsync(bool isDisposing)
+    public override Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
-        return isDisposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
+        if (!running) return Task.CompletedTask;
+        running = false;
+        UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnTick);
+        UnifierApi.EventHub.Game.IdleUpdate.UnRegister(OnTick);
+        TimingUtils.Clear();
+        return Task.CompletedTask;
     }
+
+    public override ValueTask DisposeAsync(bool isDisposing) =>
+        isDisposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
 }

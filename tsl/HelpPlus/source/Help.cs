@@ -54,9 +54,17 @@ public class HelpPlus : TerrariaPlugin
         TShock.Log.Info("[HelpPlus] UTSL 2026.10.22.1 统一指令目录已启用（legacy + declarative + endpoint）");
         Config.Read();
 
-        // 延迟自检：Initialize 阶段其他插件还没注册完命令，
-        // 只有等全部插件就绪后再看，才能反映玩家真正会遇到的命令表。
-        _ = Task.Delay(TimeSpan.FromSeconds(10)).ContinueWith(_ => SelfCheck());
+        UnifierTSL.UnifierApi.EventHub.Game.PostUpdate.Register(FirstUpdate, HandlerPriority.Lowest);
+        UnifierTSL.UnifierApi.EventHub.Game.IdleUpdate.Register(FirstUpdate, HandlerPriority.Lowest);
+    }
+
+    private int _checked;
+    private void FirstUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
+    {
+        if (Interlocked.Exchange(ref _checked, 1) != 0) return;
+        UnifierTSL.UnifierApi.EventHub.Game.PostUpdate.UnRegister(FirstUpdate);
+        UnifierTSL.UnifierApi.EventHub.Game.IdleUpdate.UnRegister(FirstUpdate);
+        SelfCheck();
     }
 
     private static void SelfCheck()
@@ -1006,6 +1014,10 @@ public class HelpPlus : TerrariaPlugin
     {
         if (disposing)
         {
+            Interlocked.Exchange(ref _checked, 1);
+            UnifierTSL.UnifierApi.EventHub.Game.PostUpdate.UnRegister(FirstUpdate);
+            UnifierTSL.UnifierApi.EventHub.Game.IdleUpdate.UnRegister(FirstUpdate);
+            Commands.ChatCommands.Remove(_command);
             GeneralHooks.ReloadEvent -= GeneralHooks_ReloadEvent;
             try { NetPacketHandler.ProcessPacketEvent.UnRegister(OnRawChat); } catch { }
         }

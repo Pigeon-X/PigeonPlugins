@@ -148,43 +148,44 @@ public sealed partial class CommandToolPlugin:BasePlugin
                 ||state.Cooldowns.GetValueOrDefault(binding.Id)>Environment.TickCount64)return;
             state.Cooldowns[binding.Id]=Environment.TickCount64+Math.Max(250,binding.CooldownMs);state.Executing=true;
         }
-        if(!string.IsNullOrWhiteSpace(binding.UsePermission)&&!state.Actor.TS.HasPermission(binding.UsePermission)) {state.Executing=false;return;}
-        RunAction(state,binding,0);
+        _ = RunActions(state,binding);
     }
-    private void RunAction(ToolPlayerState state,ToolBinding binding,int index)
+
+    private async ValueTask RunActions(ToolPlayerState state, ToolBinding binding)
     {
-        if(!Current(state)||index>=binding.Actions.Count) {state.Executing=false;return;}
+        var source = state.Actor.Source;
         try
         {
-            var action=binding.Actions[index];var before=state.Actor.Player.position;
-            if(!ToolCommandRunner.MatchesGroup(state.Actor.TS.Group,action.RequireGroup)) {RunAction(state,binding,index+1);return;}
-            var task=_runner.ExecuteAsync(state.Actor.TS,state.Actor.Source,action,()=>Current(state),
-                ()=>_running && state.Generation==Volatile.Read(ref _generation) && state.Actor.Connected);
-            void Continue(Task<bool> done)
+            await source.Dispatcher.SwitchAsync();
+            if (!Current(state) || (!string.IsNullOrWhiteSpace(binding.UsePermission)
+                && !state.Actor.TS.HasPermission(binding.UsePermission))) return;
+            foreach (var action in binding.Actions)
             {
-                if(state.Actor.Connected&&UnifiedServerCoordinator.GetClientCurrentlyServer(state.Actor.Slot)!=state.Actor.Source)
-                {SuppressRegion(state.Actor,MovedByCommandSuppressMs);state.Executing=false;return;}
-                if(!done.IsCompletedSuccessfully||!done.Result||!Current(state)) {state.Executing=false;return;}
-                // 指令自身可以移动玩家（例如warp）；此时结束本链，避免在目标区域立即再次触发。
-                if(Microsoft.Xna.Framework.Vector2.DistanceSquared(before,state.Actor.Player.position)>16)
-                {SuppressRegion(state.Actor,MovedByCommandSuppressMs);state.Executing=false;return;}
-                RunAction(state,binding,index+1);
-            }
-            if(task.IsCompleted)Continue(task);
-            else _=task.ContinueWith(done=>
-            {
-                if(!Current(state))
+                if (!Current(state)) return;
+                if (!ToolCommandRunner.MatchesGroup(state.Actor.TS.Group, action.RequireGroup)) continue;
+                var before = state.Actor.Player.position;
+                bool handled = await _runner.ExecuteAsync(state.Actor.TS, source, action, () => Current(state),
+                    () => _running && state.Generation == Volatile.Read(ref _generation) && state.Actor.Connected)
+                    .ConfigureAwait(false);
+                await source.Dispatcher.SwitchAsync();
+                if (!_running || state.Generation != Volatile.Read(ref _generation) || !state.Actor.Connected) return;
+                if (UnifiedServerCoordinator.GetClientCurrentlyServer(state.Actor.Slot) != source)
                 {
-                    if(state.Actor.Connected&&UnifiedServerCoordinator.GetClientCurrentlyServer(state.Actor.Slot)!=state.Actor.Source)
-                        SuppressRegion(state.Actor,MovedByCommandSuppressMs);
-                    state.Executing=false;return;
+                    SuppressRegion(state.Actor, MovedByCommandSuppressMs);
+                    return;
                 }
-                try {state.Actor.Source.Dispatcher.Post(()=>Continue(done));}
-                catch(Exception e){state.Executing=false;UnifierApi.Logger.Warning("[CommandTool] 指令续链取消："+e.Message);}
-            },TaskScheduler.Default);
+                if (!handled || !Current(state)) return;
+                if (Microsoft.Xna.Framework.Vector2.DistanceSquared(before, state.Actor.Player.position) > 16)
+                {
+                    SuppressRegion(state.Actor, MovedByCommandSuppressMs);
+                    return;
+                }
+            }
         }
-        catch(Exception e){state.Executing=false;UnifierApi.Logger.Warning("[CommandTool] 自动动作异常（不向玩家输出）："+e);}
+        catch (Exception e) { UnifierApi.Logger.Warning("[CommandTool] 自动动作异常（不向玩家输出）：" + e); }
+        finally { lock (_gate) state.Executing = false; }
     }
+
     private void OnSwitch(ref ReceivePacketEvent<HitSwitch> args)
     {
         if(!_running)return;var actor=ToolActor.Capture(args.Server,args.Who);if(actor is null)return;

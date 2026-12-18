@@ -10,6 +10,9 @@ namespace TileHelper;
 
 internal static class CommandRunner
 {
+	private static int generation;
+	internal static void Invalidate() => System.Threading.Interlocked.Increment(ref generation);
+
 	public static void Run(TSPlayer player, string text)
 	{
 		if (player != null)
@@ -23,7 +26,7 @@ internal static class CommandRunner
 				{
 					return;
 				}
-				_ = Dispatch(player, world, ApplyPlaceholders(text2, player));
+				_ = Dispatch(player, world, ApplyPlaceholders(text2, player), System.Threading.Volatile.Read(ref generation));
 #else
 				Commands.HandleCommand(player, ApplyPlaceholders(text2, player));
 #endif
@@ -31,11 +34,12 @@ internal static class CommandRunner
 		}
 	}
 
-	private static async Task Dispatch(TSPlayer player, ServerContext world, string line)
+	private static async Task Dispatch(TSPlayer player, ServerContext world, string line, int epoch)
 	{
 		try
 		{
-			if (!player.IsLoggedIn || !ReferenceEquals(TShock.Players[player.Index], player)) return;
+			if (!world.Dispatcher.CheckAccess()) await world.Dispatcher.SwitchAsync();
+			if (epoch != System.Threading.Volatile.Read(ref generation) || !player.IsLoggedIn || !player.ConnectionAlive || TileWorlds.ForPlayer(player) != world || !ReferenceEquals(TShock.Players[player.Index], player)) return;
 			var executor = new CommandExecutor(world, checked((byte)player.Index));
 			string name = line[1..].Split(' ', 2)[0];
 			if (Commands.GetRegisteredLegacyCommands().Any(c => c.Names.Contains(name, StringComparer.OrdinalIgnoreCase)))
@@ -50,8 +54,9 @@ internal static class CommandRunner
 				RawInput = line,
 				CommandPrefixes = [Commands.Specifier, Commands.SilentSpecifier]
 			}).ConfigureAwait(false);
-			if (result.Matched && result.Handled && result.Outcome is { } outcome &&
-				ReferenceEquals(TShock.Players[player.Index], player) && TileWorlds.ForPlayer(player) == world)
+			await world.Dispatcher.SwitchAsync();
+			if (epoch == System.Threading.Volatile.Read(ref generation) && result.Matched && result.Handled && result.Outcome is { } outcome &&
+				ReferenceEquals(TShock.Players[player.Index], player) && player.IsLoggedIn && player.ConnectionAlive && TileWorlds.ForPlayer(player) == world)
 				CommandSystem.GetOutcomeWriter<CommandExecutor>().Write(executor, outcome);
 		}
 		catch (Exception error) { TShock.Log.ConsoleError($"[TileHelper] 触发指令失败：{error.GetType().Name}"); }

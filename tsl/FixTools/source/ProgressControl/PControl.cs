@@ -1,3 +1,6 @@
+using UnifierTSL;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
 using Terraria;
 using TerrariaApi.Server;
 using TShockAPI;
@@ -32,318 +35,163 @@ internal partial class PControl : TerrariaPlugin
     internal readonly static string p_reset = "pco.reset";
     internal readonly static string p_admin = "pco.admin";//p_admin最大，包括上面所有
 
-    /// <summary>
-    /// 手动计划的状态类
-    /// </summary>
-    private class CountDown
-    {
-        /// <summary>
-        /// 是否启用了手动计划
-        /// </summary>
-        public bool enable = false;
-        /// <summary>
-        /// 手动计划的计时器。单位秒
-        /// </summary>
-        public int time = 0;
-    }
-
-    /// <summary>
-    /// 手动重启的类型
-    /// </summary>
-    private static readonly CountDown countdownRestart = new CountDown();
-    /// <summary>
-    /// 手动重置的类型
-    /// </summary>
-    private static readonly CountDown countdownReset = new CountDown();
-    /// <summary>
-    /// 手动指令计划的类型
-    /// </summary>
-    private static readonly CountDown countdownCom = new CountDown();
-
-    private static long Timer = 0L;
+    private static readonly Countdown countdownRestart = new();
+    private static readonly Countdown countdownReset = new();
+    private static readonly Countdown countdownCom = new();
+    private long? started;
+    private long nextAutomatic;
+    private volatile bool stopped;
     /// <summary>
     /// NPC死亡次数触发器
     /// </summary>
     private static readonly Dictionary<int, bool> NpcAndKillCountTrigger = new Dictionary<int, bool>();
 
-    #region 线程
-    /// <summary>
-    /// 自动计划线程，包括自动重置，自动重启，自动执行指令
-    /// </summary>
-    /// <remarks>
-    /// 原先用字段初始值设定项直接 <c>new Thread(thread_autoFun)</c>；把 thread_autoFun 改成
-    /// 实例方法后字段初始化器不能再引用它（CS0236），所以改为惰性属性。
-    /// </remarks>
-    private Thread? _threadAuto;
-    private Thread thread_auto => _threadAuto ??= new Thread(thread_autoFun) { IsBackground = true };
-
-    /// <summary>
-    /// 热重载/卸载时的终止标志。
-    /// 这些线程原先只用 <c>Netplay.Disconnect</c>（进程级）作为退出条件，插件热重载后
-    /// 旧实例的线程会一直活着并累积（Dispose 不停它们）。改为实例级终止标志后，
-    /// Dispose 置位即可让本实例的线程退出。线程方法同时保留静态语境所需的能力。
-    /// </summary>
-    private volatile bool _threadStopRequested;
-
-    private void thread_autoFun(object? obj)
+    private void Update(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
     {
-        while (!_threadStopRequested)
+        var world = args.Content.Server;
+        if (stopped || !world.IsRunning || world.Netplay.Disconnect) return;
+        FixTools.WorldTile.Advance(world);
+        if (!ReferenceEquals(Root, world)) return;
+
+        long now = Environment.TickCount64;
+        FixTools.PoutCmd.AdvanceMaintenance(now);
+        if (started is long origin && now >= nextAutomatic)
         {
-            try
-            {
-                Thread.Sleep(1000);//每1秒检查一次是否需要重置和重启
-                Timer++;
-            }
-            catch { }
-            //刚开服的 AvoidTime 分钟内不要自动重置和重启，手动指令存在则不用执行
-            if (config.OpenAutoReset && Timer >= 60 * AvoidTime && !countdownReset.enable)
-            {
-                var span = config.StartServerDate.AddHours(config.HowLongTimeOfAotuResetServer) - DateTime.Now;
-                var time_temp = span.TotalSeconds % 1;
-                var time = time_temp >= 0.5 ? (int) span.TotalSeconds + 1 : (int) span.TotalSeconds;
-                if (time >= 5 * 3600) //大于[5小时时，一小时一次广播
-                {
-                    if (time % 3600 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
-                        Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
-                    }
-                }
-                else if (time >= 3600)// [1h ~ 5h)，30m一次广播
-                {
-                    if (time % 1800 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
-                        Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
-                    }
-                }
-                else if (time >= 600)// [10m ~ 60m)，10m一次
-                {
-                    if (time % 600 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
-                        Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
-                    }
-                }
-                else if (time >= 60)//[60s ~ 10m), 1m一次
-                {
-                    if (time % 60 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
-                        Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
-                    }
-                }
-                else if (time >= 0)//[0 , 60)
-                {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于 [c/EA00FF:{span.Seconds}] 秒后重置"));
-                    Console.WriteLine(GetString($"世界将于 {span.Seconds} 秒后重置"));
-                }
-                else
-                {
-                    ResetGame();
-                    break;
-                }
-            }
-            //刚开服的 AvoidTime 分钟内不要自动重置和重启，手动指令存在时不用执行
-            if (config.AutoRestartServer && Timer >= 60 * AvoidTime && !countdownRestart.enable)
-            {
-                var span = config.LasetServerRestartDate.AddHours(config.HowLongTimeOfRestartServer) - DateTime.Now;
-                var time_temp = span.TotalSeconds % 1;
-                var time = time_temp >= 0.5 ? (int) span.TotalSeconds + 1 : (int) span.TotalSeconds;
-                if (time >= 3600 * 5)//[5h, +oo)
-                {
-                    if (time % 3600 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
-                        Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
-                    }
-                }
-                else if (time >= 3600)//[1h, 5h)
-                {
-                    if (time % 1800 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
-                        Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
-                    }
-                }
-                else if (time >= 600)//[10m, 1h)
-                {
-                    if (time % 600 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
-                        Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
-                    }
-                }
-                else if (time >= 60)//[1m, 10m)
-                {
-                    if (time % 60 == 0)
-                    {
-                        CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
-                        Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
-                    }
-                }
-                else if (time >= 0)//[0s, 1m)
-                {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于 [c/FF9000:{span.Seconds}] 秒后重启"));
-                    Console.WriteLine(GetString($"世界将于 {span.Seconds} 秒后重启"));
-                }
-                else
-                {
-                    RestartGame();
-                    break;
-                }
-            }
-            //刚开服的 1 分钟里不要自动执行指令
-            if (config.OpenAutoCommand && Timer >= 60 && !countdownCom.enable)
-            {
-                if ((DateTime.Now - config.LasetAutoCommandDate).TotalHours >= config.HowLongTimeOfAutoCommand)
-                {
-                    ActiveCommands();
-                }
-            }
+            long elapsed = (now - origin) / 1000;
+            nextAutomatic = origin + (elapsed + 1) * 1000;
+            RunAutomatic(elapsed);
         }
+        RunManual(countdownReset, now, "重置", "EA00FF", ResetGame);
+        RunManual(countdownRestart, now, "重启", "FF9000", RestartGame);
+        if (countdownCom.TryAdvance(now, out int seconds) && seconds == 0) ActiveCommands();
     }
-    /// <summary>
-    /// 手动重置线程
-    /// </summary>
-    private Thread? thread_reset;
-    private void thread_resetFun(object? obj)
+
+    private static void RunManual(Countdown plan, long now, string action, string color, Action execute)
     {
-        while (countdownReset.time >= 0 && countdownReset.enable && !_threadStopRequested)
+        if (!plan.TryAdvance(now, out int seconds)) return;
+        if (seconds == 0)
         {
-            if (countdownReset.time >= 3600 * 5)//5h ~ 无穷，每隔1h发送广播
+            execute();
+            return;
+        }
+        int interval = seconds switch { >= 18000 => 3600, >= 3600 => 1800, >= 600 => 600, >= 60 => 60, >= 20 => 5, _ => 1 };
+        if (seconds % interval != 0) return;
+        var duration = seconds >= 60 ? HoursToM(seconds / 3600d, color) : $"[c/{color}:{seconds}] 秒";
+        CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{duration}后{action}"));
+        Console.WriteLine(GetString($"服务器将在 {seconds} 秒后{action}"));
+    }
+
+    private void RunAutomatic(long elapsed)
+    {
+        //刚开服的 AvoidTime 分钟内不要自动重置和重启，手动指令存在则不用执行
+        if (config.OpenAutoReset && elapsed >= 60 * AvoidTime && !countdownReset.enable)
+        {
+            var span = config.StartServerDate.AddHours(config.HowLongTimeOfAotuResetServer) - DateTime.Now;
+            var time_temp = span.TotalSeconds % 1;
+            var time = time_temp >= 0.5 ? (int) span.TotalSeconds + 1 : (int) span.TotalSeconds;
+            if (time >= 5 * 3600) //大于[5小时时，一小时一次广播
             {
-                if (countdownReset.time % 3600 == 0)
+                if (time % 3600 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600, "EA00FF")}后重置"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600)}后重置"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
+                    Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
                 }
             }
-            else if (countdownReset.time >= 3600)//1h ~ 5h，每隔30m发送
+            else if (time >= 3600)// [1h ~ 5h)，30m一次广播
             {
-                if (countdownReset.time % 1800 == 0)
+                if (time % 1800 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600, "EA00FF")}后重置"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600)}后重置"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
+                    Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
                 }
             }
-            else if (countdownReset.time >= 600)// 10m ~ 1h，10m一次
+            else if (time >= 600)// [10m ~ 60m)，10m一次
             {
-                if (countdownReset.time % 600 == 0)
+                if (time % 600 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600, "EA00FF")}后重置"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600)}后重置"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
+                    Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
                 }
             }
-            else if (countdownReset.time >= 60)//1m ~ 10m，1m一次
+            else if (time >= 60)//[60s ~ 10m), 1m一次
             {
-                if (countdownReset.time % 60 == 0)
+                if (time % 60 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600, "EA00FF")}后重置"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownReset.time * 1.0 / 3600)}秒后重置"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于{HoursToM(span.TotalHours, "EA00FF")}后重置"));
+                    Console.WriteLine(GetString($"世界将于{HoursToM(span.TotalHours)}后重置"));
                 }
             }
-            else if (countdownReset.time >= 20)//20s ~ 60s，5s一次
+            else if (time >= 0)//[0 , 60)
             {
-                if (countdownReset.time % 5 == 0)
-                {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在 [c/EA00FF:{countdownReset.time}] 秒后重置"));
-                    Console.WriteLine(GetString($"服务器将在 {countdownReset.time} 秒后重置"));
-                }
-            }
-            else if (countdownReset.time >= 1)//1s ~ 20s ，一秒一次
-            {
-                CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在 [c/EA00FF:{countdownReset.time}] 秒后重置"));
-                Console.WriteLine(GetString($"服务器将在 {countdownReset.time} 秒后重置"));
+                CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于 [c/EA00FF:{span.Seconds}] 秒后重置"));
+                Console.WriteLine(GetString($"世界将于 {span.Seconds} 秒后重置"));
             }
             else
             {
+                started = null;
                 ResetGame();
-                break;
+                return;
             }
-            countdownReset.time--;
-            Thread.Sleep(1000);
         }
-    }
-    /// <summary>
-    /// 手动重启线程
-    /// </summary>
-    private Thread? thread_reload;
-    private void thread_reloadFun(object? obj)
-    {
-        while (countdownRestart.time >= 0 && countdownRestart.enable && !_threadStopRequested)
+        //刚开服的 AvoidTime 分钟内不要自动重置和重启，手动指令存在时不用执行
+        if (config.AutoRestartServer && elapsed >= 60 * AvoidTime && !countdownRestart.enable)
         {
-            if (countdownRestart.time >= 3600 * 5)//大于5小时时
+            var span = config.LasetServerRestartDate.AddHours(config.HowLongTimeOfRestartServer) - DateTime.Now;
+            var time_temp = span.TotalSeconds % 1;
+            var time = time_temp >= 0.5 ? (int) span.TotalSeconds + 1 : (int) span.TotalSeconds;
+            if (time >= 3600 * 5)//[5h, +oo)
             {
-                if (countdownRestart.time % 3600 == 0)//每隔一小时发送自动化广播
+                if (time % 3600 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600, "FF9000")}后重启"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600)}后重启"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
+                    Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
                 }
             }
-            else if (countdownRestart.time >= 3600)//大于1h小于5h
+            else if (time >= 3600)//[1h, 5h)
             {
-                if (countdownRestart.time % 1800 == 0)//每隔30m发送自动化广播
+                if (time % 1800 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600, "FF9000")}后重启"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600)}后重启"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
+                    Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
                 }
             }
-            else if (countdownRestart.time >= 600)//10m ~ 1h
+            else if (time >= 600)//[10m, 1h)
             {
-                if (countdownRestart.time % 600 == 0)//每隔十分钟发一次广播
+                if (time % 600 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600, "FF9000")}后重启"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600)}后重启"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
+                    Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
                 }
             }
-            else if (countdownRestart.time >= 60)//1m ~ 10m
+            else if (time >= 60)//[1m, 10m)
             {
-                if (countdownRestart.time % 60 == 0)//每一分钟发一次广播
+                if (time % 60 == 0)
                 {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600, "FF9000")}后重启"));
-                    Console.WriteLine(GetString($"服务器将在{HoursToM(countdownRestart.time * 1.0 / 3600)}后重启"));
+                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将于{HoursToM(span.TotalHours, "FF9000")}后重启"));
+                    Console.WriteLine(GetString($"服务器将于{HoursToM(span.TotalHours)}后重启"));
                 }
             }
-            else if (countdownRestart.time >= 20)//20s ~ 60s
+            else if (time >= 0)//[0s, 1m)
             {
-                if (countdownRestart.time % 5 == 0)//5秒发一次广播
-                {
-                    CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在 [c/FF9000:{countdownRestart.time}] 秒后重启"));
-                    Console.WriteLine(GetString($"服务器将在 {countdownRestart.time} 秒后重启"));
-                }
-            }
-            else if (countdownRestart.time >= 1)//0~20秒内，每秒发一次
-            {
-                CompatHooks.AllTargets.SendInfoMessage(GetString($"服务器将在 [c/FF9000:{countdownRestart.time}] 秒后重启"));
-                Console.WriteLine(GetString($"服务器将在 {countdownRestart.time} 秒后重启"));
+                CompatHooks.AllTargets.SendInfoMessage(GetString($"世界将于 [c/FF9000:{span.Seconds}] 秒后重启"));
+                Console.WriteLine(GetString($"世界将于 {span.Seconds} 秒后重启"));
             }
             else
             {
+                started = null;
                 RestartGame();
-                break;
+                return;
             }
-            countdownRestart.time--;
-            Thread.Sleep(1000);
         }
-    }
-    /// <summary>
-    /// 手动指令线程
-    /// </summary>
-    private Thread? thread_com;
-    private void thread_comFun(object? obj)
-    {
-        while (countdownCom.time >= 0 && countdownCom.enable && !_threadStopRequested)
+        //刚开服的 1 分钟里不要自动执行指令
+        if (config.OpenAutoCommand && elapsed >= 60 && !countdownCom.enable)
         {
-            if (countdownCom.time <= 0)
+            if ((DateTime.Now - config.LasetAutoCommandDate).TotalHours >= config.HowLongTimeOfAutoCommand)
             {
                 ActiveCommands();
             }
-            countdownCom.time--;
-            Thread.Sleep(1000);
         }
     }
-    #endregion
 
     private static PControl? _instance;
     internal static bool IsEnabled => _instance != null;
@@ -367,7 +215,9 @@ internal partial class PControl : TerrariaPlugin
 
     public override void Initialize()
     {
-        Timer = 0L;
+        FixTools.WorldTile.StartEdits();
+        UnifierApi.EventHub.Game.PostUpdate.Register(Update, HandlerPriority.Normal);
+        UnifierApi.EventHub.Game.IdleUpdate.Register(Update, HandlerPriority.Normal);
         ServerApi.Hooks.NpcAIUpdate.Register(this, this.NPCAIUpdate);
         ServerApi.Hooks.NpcStrike.Register(this, this.NPCStrike);
         ServerApi.Hooks.GamePostInitialize.Register(this, this.PostInit);
@@ -402,24 +252,14 @@ internal partial class PControl : TerrariaPlugin
     {
         if (disposing)
         {
-            // 先请求本实例的后台线程退出（尤其是常驻的 thread_auto），
-            // 避免热重载后旧线程继续累积。线程都是 IsBackground，最多等 2 秒。
-            try
-            {
-                _threadStopRequested = true;
-                foreach (var t in new[] { thread_auto, thread_com, thread_reload, thread_reset })
-                {
-                    try
-                    {
-                        if (t is { IsAlive: true } && !t.Join(TimeSpan.FromSeconds(2)))
-                        {
-                            TShock.Log.ConsoleWarn($"[流光系统] 计划书线程未在 2 秒内退出：{t.Name ?? "thread"}（下一步继续卸载）");
-                        }
-                    }
-                    catch { }
-                }
-            }
-            catch { }
+            stopped = true;
+            UnifierApi.EventHub.Game.PostUpdate.UnRegister(Update);
+            UnifierApi.EventHub.Game.IdleUpdate.UnRegister(Update);
+            countdownReset.Cancel();
+            countdownRestart.Cancel();
+            countdownCom.Cancel();
+            FixTools.PoutCmd.CancelMaintenance();
+            FixTools.WorldTile.StopEdits();
 
             ServerApi.Hooks.NpcAIUpdate.Deregister(this, this.NPCAIUpdate);
             ServerApi.Hooks.NpcStrike.Deregister(this, this.NPCStrike);

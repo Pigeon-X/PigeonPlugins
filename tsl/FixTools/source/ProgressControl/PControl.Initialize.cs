@@ -1178,10 +1178,9 @@ internal partial class PControl : TerrariaPlugin
                 }
                 else if (args.Parameters[1].Equals("stop", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (countdownCom.enable || (this.thread_com is { IsAlive: true }))
+                    if (countdownCom.enable)
                     {
-                        countdownCom.enable = false;
-                        countdownCom.time = 0;
+                        countdownCom.Cancel();
                         args.Player.SendSuccessMessage(GetString("手动执行指令计划已关闭"));
                     }
                     else
@@ -1343,16 +1342,16 @@ internal partial class PControl : TerrariaPlugin
                             args.Player.SendWarningMessage(GetString("警告：当前存在自动重置计划，且时间小于你输入的数值，你的手动执行指令计划将不会生效！"));
                         }
 
-                        if (countdownCom.enable && this.thread_com != null && this.thread_com.IsAlive)
+                        if (countdownCom.enable)
                         {
-                            countdownCom.time = num;
+                            countdownCom.Start(num);
                             CompatHooks.AllTargets.SendMessage(GetString($"手动执行指令计划已重新开始，服务器将在{HoursToM(h, "00A8FF")}后执行指令"), Color.Yellow);
                             if (!args.Player.IsLoggedIn)
                             {
                                 args.Player.SendInfoMessage(GetString($"手动执行指令计划已重新开始，服务器将在{HoursToM(h)}后执行指令"));
                             }
                         }
-                        else if (this.thread_com == null || !this.thread_com.IsAlive)
+                        else
                         {
                             CompatHooks.AllTargets.SendMessage(GetString($"手动执行指令计划开启，服务器将在{HoursToM(h, "00A8FF")}后执行指令"), Color.Yellow);
                             if (!args.Player.IsLoggedIn)
@@ -1360,25 +1359,14 @@ internal partial class PControl : TerrariaPlugin
                                 args.Player.SendInfoMessage(GetString($"手动执行指令计划开启，服务器将在{HoursToM(h)}后执行指令"));
                             }
 
-                            countdownCom.enable = true;
-                            countdownCom.time = num;
-                            this.thread_com = new Thread(thread_comFun)
-                            {
-                                IsBackground = true
-                            };
-                            this.thread_com.Start();
-                        }
-                        else
-                        {
-                            args.Player.SendInfoMessage(GetString("计划时机不恰当，请1秒后重试"));
+                            countdownCom.Start(num);
                         }
                     }
                     else
                     {
                         if (countdownCom.enable)
                         {
-                            countdownCom.enable = false;
-                            countdownCom.time = 0;
+                            countdownCom.Cancel();
                             SendMessageAllAndMe(args.Player, GetString("手动执行指令计划已关闭"), Color.LimeGreen);
                         }
                         else
@@ -1593,10 +1581,9 @@ internal partial class PControl : TerrariaPlugin
                 }
                 else if (args.Parameters[1].Equals("stop", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (countdownRestart.enable || (this.thread_reload is { IsAlive: true }))
+                    if (countdownRestart.enable)
                     {
-                        countdownRestart.enable = false;
-                        countdownRestart.time = 0;
+                        countdownRestart.Cancel();
                         args.Player.SendSuccessMessage(GetString("手动重启计划已关闭"));
                     }
                     else
@@ -1671,16 +1658,16 @@ internal partial class PControl : TerrariaPlugin
                             args.Player.SendWarningMessage(GetString("警告：当前存在自动重置计划，且时间小于你输入的数值，你的手动重启计划将不会生效！"));
                         }
 
-                        if (countdownRestart.enable && this.thread_reload != null && this.thread_reload.IsAlive)
+                        if (countdownRestart.enable)
                         {
-                            countdownRestart.time = num;
+                            countdownRestart.Start(num);
                             CompatHooks.AllTargets.SendMessage(GetString($"手动重启计划已重新开始，服务器将在{HoursToM(h, "FF9000")}后重启"), Color.Yellow);
                             if (!args.Player.IsLoggedIn)
                             {
                                 args.Player.SendInfoMessage(GetString($"手动重启计划已重新开始，服务器将在{HoursToM(h)}后重启"));
                             }
                         }
-                        else if (this.thread_reload == null || !this.thread_reload.IsAlive)
+                        else
                         {
                             CompatHooks.AllTargets.SendMessage(GetString($"手动重启计划开启，服务器将在{HoursToM(h, "FF9000")}后重启"), Color.Yellow);
                             if (!args.Player.IsLoggedIn)
@@ -1688,25 +1675,14 @@ internal partial class PControl : TerrariaPlugin
                                 args.Player.SendInfoMessage(GetString($"手动重启计划开启，服务器将在{HoursToM(h)}后重启"));
                             }
 
-                            countdownRestart.enable = true;
-                            countdownRestart.time = num;
-                            this.thread_reload = new Thread(thread_reloadFun)
-                            {
-                                IsBackground = true
-                            };
-                            this.thread_reload.Start();
-                        }
-                        else
-                        {
-                            args.Player.SendInfoMessage(GetString("计划时机不恰当，请1秒后重试"));
+                            countdownRestart.Start(num);
                         }
                     }
                     else
                     {
                         if (countdownRestart.enable)
                         {
-                            countdownRestart.enable = false;
-                            countdownRestart.time = 0;
+                            countdownRestart.Cancel();
                             SendMessageAllAndMe(args.Player, GetString("手动重启计划已关闭"), Color.LimeGreen);
                         }
                         else
@@ -1848,10 +1824,9 @@ internal partial class PControl : TerrariaPlugin
                 }
                 else if (args.Parameters[1].Equals("stop", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (countdownReset.enable || (this.thread_reset is { IsAlive: true }))
+                    if (countdownReset.enable)
                     {
-                        countdownReset.enable = false;
-                        countdownReset.time = 0;
+                        countdownReset.Cancel();
                         args.Player.SendSuccessMessage(GetString("手动重置计划已关闭"));
                     }
                     else
@@ -1926,16 +1901,16 @@ internal partial class PControl : TerrariaPlugin
                             args.Player.SendWarningMessage(GetString("警告：当前存在自动重启计划，且时间小于你输入的数值，你的手动重置计划将不会生效！"));
                         }
 
-                        if (countdownReset.enable && this.thread_reset != null && this.thread_reset.IsAlive)
+                        if (countdownReset.enable)
                         {
-                            countdownReset.time = num;
+                            countdownReset.Start(num);
                             CompatHooks.AllTargets.SendMessage(GetString($"手动重置计划已重新开始，服务器将在{HoursToM(h, "EA00FF")}后重置"), Color.Yellow);
                             if (!args.Player.IsLoggedIn)
                             {
                                 args.Player.SendInfoMessage(GetString($"手动重置计划已重新开始，服务器将在{HoursToM(h)}后重置"));
                             }
                         }
-                        else if (this.thread_reset == null || !this.thread_reset.IsAlive)
+                        else
                         {
                             CompatHooks.AllTargets.SendMessage(GetString($"手动重置计划开启，服务器将在{HoursToM(h, "EA00FF")}后重置"), Color.Yellow);
                             if (!args.Player.IsLoggedIn)
@@ -1943,25 +1918,14 @@ internal partial class PControl : TerrariaPlugin
                                 args.Player.SendInfoMessage(GetString($"手动重置计划开启，服务器将在{HoursToM(h)}后重置"));
                             }
 
-                            countdownReset.enable = true;
-                            countdownReset.time = num;
-                            this.thread_reset = new Thread(thread_resetFun)
-                            {
-                                IsBackground = true
-                            };
-                            this.thread_reset.Start();
-                        }
-                        else
-                        {
-                            args.Player.SendInfoMessage(GetString("计划时机不恰当，请1秒后重试"));
+                            countdownReset.Start(num);
                         }
                     }
                     else
                     {
                         if (countdownReset.enable)
                         {
-                            countdownReset.enable = false;
-                            countdownReset.time = 0;
+                            countdownReset.Cancel();
                             SendMessageAllAndMe(args.Player, GetString("手动重置计划已关闭"), Color.LimeGreen);
                         }
                         else
@@ -2393,8 +2357,8 @@ internal partial class PControl : TerrariaPlugin
             config.LasetAutoCommandDate = DateTime.Now;
             config.SaveConfigFile();
         }
-        this.thread_auto.IsBackground = true;
-        this.thread_auto.Start();
+        started = Environment.TickCount64;
+        nextAutomatic = started.Value + 1000;
         //更新npc的死亡次数触发器
         NpcAndKillCountTrigger.Clear();
         foreach (var v in config.NpcKillCountForAutoReset)

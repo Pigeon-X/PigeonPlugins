@@ -151,6 +151,10 @@ internal static class SilenceChecks
                 typeof(WarpManager).GetField("Warps",BindingFlags.Instance|BindingFlags.NonPublic)!
                     .SetValue(manager,new List<Warp>{new(world.Main.worldID.ToString(),new Point(100,150),"大厅")});
                 TShock.Warps=manager;
+                // The fixture has no UTSL main loop. Bind only this synchronous V2 test window.
+                typeof(ServerContext).GetProperty("IsRunning")!.SetValue(world,true);
+                typeof(ServerContext).GetProperty("RunningThread")!.SetValue(world,Thread.CurrentThread);
+                check("V2 结果在所属世界执行",world.Dispatcher.CheckAccess());
                 bool home=await runner.ExecuteAsync(ts,world,new(){Command="home",AsAdmin=true},()=>true);
                 check("真实TShockV2 home成功结果不输出",home&&spawnCalls==1&&chat==0);
                 bool warp=await runner.ExecuteAsync(ts,world,new(){Command="warp 大厅",AsAdmin=true},()=>true);
@@ -162,7 +166,12 @@ internal static class SilenceChecks
                 check("真实TShockV2 home死亡错误也不输出",spawnCalls==1&&chat==0);
                 player.dead=false;ts.Dead=false;
             }
-            finally{TShock.Warps=oldWarps;}
+            finally
+            {
+                typeof(ServerContext).GetProperty("RunningThread")!.SetValue(world,null);
+                typeof(ServerContext).GetProperty("IsRunning")!.SetValue(world,false);
+                TShock.Warps=oldWarps;
+            }
             runner.Unbind();ts.SendInfoMessage("卸载后正常消息");
             check("卸载后没有遗留全局聊天拦截",chat==1);
         }

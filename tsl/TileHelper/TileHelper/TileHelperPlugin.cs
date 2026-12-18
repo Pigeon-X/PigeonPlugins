@@ -42,7 +42,8 @@ public class TileHelperPlugin : TerrariaPlugin
 	private readonly Dictionary<ServerContext, Guid> _readyWorlds = new();
 	private readonly Dictionary<ServerContext, long> _poll = new();
 	private readonly object _readyGate = new object();
-	private CancellationTokenSource? _readyPumpCts;
+	private readonly Dictionary<ServerContext, long> _readyRetry = new();
+	private volatile bool _stopped;
 
 	public override string Name => "TileHelper";
 
@@ -85,8 +86,8 @@ public class TileHelperPlugin : TerrariaPlugin
 			Directory.CreateDirectory(_cfg.BuildingFolder);
 		}
 #if UTSL
-		_readyPumpCts = new CancellationTokenSource();
-		_ = Task.Run(() => WorldReadyPumpAsync(_readyPumpCts.Token));
+		_stopped = false;
+		UnifierApi.EventHub.Game.IdleUpdate.Register(OnIdle, HandlerPriority.Lowest);
 #endif
 	}
 
@@ -96,7 +97,10 @@ public class TileHelperPlugin : TerrariaPlugin
 		//IL_00a6: Expected Obj, but got Unknown
 		if (disposing)
 		{
-			try { _readyPumpCts?.Cancel(); } catch { }
+			_stopped = true;
+			CommandRunner.Invalidate();
+			Commands.ChatCommands.RemoveAll(command => command.CommandDelegate == OnThCommand);
+			UnifierApi.EventHub.Game.IdleUpdate.UnRegister(OnIdle);
 			NetPacketHandler.UnRegister<HitSwitch>(OnSwitch);
 			UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnUpdate);
 			ServerApi.Hooks.ServerJoin.Deregister((TerrariaPlugin)(object)this, (HookHandler<JoinEventArgs>)OnServerJoin);
@@ -129,28 +133,9 @@ public class TileHelperPlugin : TerrariaPlugin
 		return TShock.Players[who];
 	}
 
-	// Even when no players are connected, the UTSL dispatcher drains its idle queue.
-	// Only the owning world thread may change tiles and save the world.
-	private async Task WorldReadyPumpAsync(CancellationToken token)
+	private void OnIdle(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
 	{
-		while (!token.IsCancellationRequested)
-		{
-			foreach (var world in TileWorlds.RunningWorlds())
-			{
-				lock (_readyGate)
-				{
-					if (Ready(world)) continue;
-				}
-				try
-				{
-					await world.Dispatcher.InvokeAsync(() => EnsureWorldReady(world), token).ConfigureAwait(false);
-				}
-				catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
-				catch (Exception ex) { TShock.Log.ConsoleError($"[TileHelper] {world.Name} 初始化失败：{ex.Message}"); }
-			}
-			try { await Task.Delay(1000, token).ConfigureAwait(false); }
-			catch (OperationCanceledException) { return; }
-		}
+		if (!_stopped && _cfg.Enable) EnsureWorldReady(args.Content.Server);
 	}
 
 	private bool Ready(ServerContext world) => _readyWorlds.TryGetValue(world, out var identity)
@@ -160,10 +145,18 @@ public class TileHelperPlugin : TerrariaPlugin
 	{
 		lock (_readyGate)
 		{
-			if (!TileWorlds.IsReady(world) || Ready(world)) return;
-			_readyWorlds[world] = world.Main.ActiveWorldFileData.UniqueId;
-			_auto.PasteIfNeeded(world, force: false);
-			RebuildRuntimeTables();
+			if (_stopped || !TileWorlds.IsReady(world) || Ready(world)) return;
+			long now = Environment.TickCount64;
+			if (now < _readyRetry.GetValueOrDefault(world)) return;
+			_readyRetry[world] = now + 10000;
+			try
+			{
+				_auto.PasteIfNeeded(world, force: false);
+				RebuildRuntimeTables();
+				_readyWorlds[world] = world.Main.ActiveWorldFileData.UniqueId;
+				_readyRetry.Remove(world);
+			}
+			catch (Exception ex) { TShock.Log.ConsoleError($"[TileHelper] {world.Name} 初始化失败：{ex.Message}"); }
 		}
 	}
 
@@ -178,8 +171,9 @@ public class TileHelperPlugin : TerrariaPlugin
 	{
 		lock (_readyGate)
 		{
+			CommandRunner.Invalidate();
 			ReloadAll();
-			_readyWorlds.Clear();
+			_readyWorlds.Clear(); _readyRetry.Clear();
 			_poll.Clear();
 		}
 		TSPlayer player = e.Player;
@@ -212,7 +206,7 @@ public class TileHelperPlugin : TerrariaPlugin
 	{
 		var world = args.Server;
 		var player = Actor(world, args.Who);
-		if (player == null || !_cfg.Enable) return;
+		if (_stopped || player == null || !_cfg.Enable) return;
 		int x = args.Packet.Position.X, y = args.Packet.Position.Y;
 		if (!world.WorldGen.InWorld(x, y, 2) || Math.Abs(player.TileX - x) > 16 || Math.Abs(player.TileY - y) > 16) return;
 		var tile = world.Main.tile[x, y];
@@ -230,7 +224,7 @@ public class TileHelperPlugin : TerrariaPlugin
 	private void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
 	{
 		var world = args.Content.Server;
-		if (!_cfg.Enable || !TileWorlds.IsReady(world)) return;
+		if (_stopped || !_cfg.Enable || !TileWorlds.IsReady(world)) return;
 		EnsureWorldReady(world);
 		lock (_readyGate)
 		{
@@ -241,8 +235,25 @@ public class TileHelperPlugin : TerrariaPlugin
 				if (Actor(world, i) is { } player) _region.HandlePlayerUpdate(player, world);
 		}
 	}
+	private bool DeferToWorld(CommandArgs args, ServerContext world)
+	{
+		if (world.Dispatcher.CheckAccess()) return false;
+		var actor = args.Player;
+		var source = actor?.GetCurrentServer();
+		var identity = world.Main.ActiveWorldFileData.UniqueId;
+		world.Dispatcher.Post(() =>
+		{
+			if (_stopped || !TileWorlds.IsReady(world) || identity != world.Main.ActiveWorldFileData.UniqueId) return;
+			if (actor != null && (!ReferenceEquals(PlayerAt(actor.Index), actor) || !actor.ConnectionAlive ||
+				!ReferenceEquals(actor.GetCurrentServer(), source) || !actor.HasPermission("tilehelper.command"))) return;
+			OnThCommand(args);
+		});
+		return true;
+	}
+
 	private void OnThCommand(CommandArgs args)
 	{
+		if (_stopped) return;
 		//IL_012a: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0134: Expected Obj, but got Unknown
 		switch ((args.Parameters.Count > 0) ? args.Parameters[0].ToLower() : "")
@@ -262,11 +273,7 @@ public class TileHelperPlugin : TerrariaPlugin
 				CommandActor(args).SendErrorMessage($"[TileHelper] 未指定有效世界；可用世界: {SafeWorldList()}");
 				break;
 			}
-			if (!world.Dispatcher.CheckAccess())
-			{
-				world.Dispatcher.Post(() => OnThCommand(args));
-				break;
-			}
+			if (DeferToWorld(args, world)) break;
 			WorldBuildState state = _state.GetWorld(TileWorlds.Key(world));
 			if (_auto.PasteIfNeeded(world, force))
 			{
@@ -421,6 +428,7 @@ public class TileHelperPlugin : TerrariaPlugin
 			CommandActor(args).SendErrorMessage($"[TileHelper] 未指定有效世界；可用世界: {SafeWorldList()}");
 			return;
 		}
+		if (DeferToWorld(args, world)) return;
 		if (moveSpawn && !world.WorldGen.InWorld(parsedSpawnX, parsedSpawnY, 0))
 		{
 			CommandActor(args).SendErrorMessage("出生点坐标必须位于目标世界内");
@@ -459,6 +467,7 @@ public class TileHelperPlugin : TerrariaPlugin
 			CommandActor(args).SendErrorMessage($"[TileHelper] 未指定有效世界；可用世界: {SafeWorldList()}");
 			return;
 		}
+		if (DeferToWorld(args, world)) return;
 		Region regionByName = TShock.Regions.GetRegionByName(regionName, world.Main.worldID.ToString());
 		if (regionByName == null)
 		{

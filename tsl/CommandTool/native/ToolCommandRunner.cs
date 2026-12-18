@@ -140,6 +140,8 @@ internal sealed class ToolCommandRunner
             // 自动动作默认静默。需要反馈时仅向当前玩家输出，广播继续拦截。
             // 不在世界线程同步等待；ExecutionContext 会把本次两个 scope 传入异步 continuation。
             var result = await CommandDispatchCoordinator.DispatchAsync(request).ConfigureAwait(false);
+            await server.Dispatcher.SwitchAsync();
+            if (!scope.IsCurrent()) return false;
             if (action.ReplyToPlayer && result.Matched && result.Handled &&
                 result.Outcome is { } outcome && scope.IsCurrent())
                 CommandSystem.GetOutcomeWriter<CommandExecutor>().Write(executor, outcome);

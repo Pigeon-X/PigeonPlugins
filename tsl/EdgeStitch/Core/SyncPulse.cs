@@ -1,54 +1,51 @@
-using System.Collections.Concurrent;
-using EdgeStitch.Config;
+using System.Runtime.CompilerServices;
 using UnifierTSL;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
 using UnifierTSL.Servers;
 
 namespace EdgeStitch.Core;
 
-// Empty UTSL worlds drain their dispatcher but don't raise Game.PostUpdate.
-// Queue at most one sample per world. Never wait for one world from another.
 internal sealed class SyncPulse : IDisposable
 {
+    private sealed class Clock { public long Next, NextWarning; }
+    private readonly ConditionalWeakTable<ServerContext, Clock> clocks = new();
     private readonly EdgeTransferManager manager;
     private readonly WorldSync sync;
-    private readonly ConcurrentDictionary<ServerContext, byte> pending = new();
-    private readonly Timer timer;
     private volatile bool stopped;
 
     public SyncPulse(EdgeTransferManager manager, WorldSync sync)
     {
         this.manager = manager;
         this.sync = sync;
-        timer = new Timer(Pulse, null, 250, 250);
+        UnifierApi.EventHub.Game.PostUpdate.Register(Pulse, HandlerPriority.Normal);
+        UnifierApi.EventHub.Game.IdleUpdate.Register(Pulse, HandlerPriority.Normal);
     }
 
-    private void Pulse(object? state)
+    private void Pulse(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
     {
+        var server = args.Content.Server;
         var cfg = manager.Config;
-        if (stopped || !cfg.Enabled || !cfg.SyncEnabled) return;
-        foreach (var server in UnifiedServerCoordinator.Servers)
+        if (stopped || !cfg.Enabled || !cfg.SyncEnabled || !server.IsRunning) return;
+        var clock = clocks.GetValue(server, static _ => new Clock());
+        long now = Environment.TickCount64;
+        if (now < clock.Next) return;
+        clock.Next = now + 250;
+        if (!cfg.WorldChain.Contains(server.Name, StringComparer.OrdinalIgnoreCase)) return;
+        try { sync.Tick(server, cfg); }
+        catch (Exception ex)
         {
-            if (!server.IsRunning || !cfg.WorldChain.Contains(server.Name, StringComparer.OrdinalIgnoreCase)
-                || !pending.TryAdd(server, 0)) continue;
-            try
-            {
-                server.Dispatcher.Post(() =>
-                {
-                    try
-                    {
-                        if (!stopped && ReferenceEquals(manager.Config, cfg) && server.IsRunning)
-                            sync.Tick(server, cfg);
-                    }
-                    finally { pending.TryRemove(server, out _); }
-                });
-            }
-            catch (InvalidOperationException) { pending.TryRemove(server, out _); } // Dispatcher closed during shutdown.
+            if (now < clock.NextWarning) return;
+            clock.NextWarning = now + 30000;
+            UnifierApi.Logger.Warning($"[EdgeStitch] {server.Name} 同步失败：{ex.Message}");
         }
     }
 
     public void Dispose()
     {
         stopped = true;
-        timer.Dispose();
+        UnifierApi.EventHub.Game.PostUpdate.UnRegister(Pulse);
+        UnifierApi.EventHub.Game.IdleUpdate.UnRegister(Pulse);
+        clocks.Clear();
     }
 }

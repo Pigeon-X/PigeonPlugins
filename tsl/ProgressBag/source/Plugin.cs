@@ -16,12 +16,30 @@ public class Plugin : LazyPlugin
     public override string Name => System.Reflection.Assembly.GetExecutingAssembly().GetName().Name!;
     public override Version Version => new Version(1, 0, 1, 8);
 
-    public override void Initialize() =>
-        RegisterCommand(new Command("bag.use", GiftBag, "礼包", "bag") { AllowServer = false });
-
-    public bool ReceiveBag(TSPlayer Player, Bag bag, bool msg = true)
+    public override void Initialize()
     {
-        if (!Player.RealPlayer || !Player.Active || Player.GetCurrentServer() == null) return false;
+        _disposed = false;
+        RegisterCommand(new Command("bag.use", GiftBag, "礼包", "bag") { AllowServer = false });
+    }
+
+    private volatile bool _disposed;
+
+    protected override void Dispose(bool disposing) => _disposed = true;
+
+    // Compatibility for direct callers. An asynchronous command chain is accepted, never waited on.
+    public bool ReceiveBag(TSPlayer player, Bag bag, bool msg = true)
+    {
+        if (_disposed || player.GetCurrentServer() is not { } world ||
+            (world.IsRunning && !world.Dispatcher.CheckAccess())) return false;
+        var account = player.Account;
+        bool Current() => !_disposed && ReferenceEquals(TShock.Players[player.Index], player)
+            && ReferenceEquals(player.GetCurrentServer(), world) && ReferenceEquals(player.Account, account);
+        return Current() && ExecCommand.Accept(ReceiveBagAsync(player, bag, Current, msg));
+    }
+
+    private async ValueTask<bool> ReceiveBagAsync(TSPlayer Player, Bag bag, Func<bool> current, bool msg = true)
+    {
+        if (!Player.RealPlayer || !Player.Active || Player.GetCurrentServer() is not { } world) return false;
         if (!Player.ProgressComplete(bag.Limit))
         {
             if (msg)
@@ -48,7 +66,11 @@ public class Plugin : LazyPlugin
             }
             bool complete = true;
             foreach (var cmd in bag.Command)
-                complete &= Player.HandleCommand(cmd);
+            {
+                complete &= await Player.HandleCommandAsync(cmd, current);
+                await world.Dispatcher.SwitchAsync();
+                if (!current()) return false;
+            }
             if (!complete)
             {
                 Player.SendErrorMessage("礼包已记录，部分命令执行失败，请联系管理员核对。");
@@ -75,7 +97,34 @@ public class Plugin : LazyPlugin
 
     private void GiftBag(CommandArgs args)
     {
-        if (args.Player == null) return;
+        var player = args.Player;
+        if (player == null || player.GetCurrentServer() is not { } world) return;
+        var account = player.Account;
+        bool Current() => !_disposed && ReferenceEquals(TShock.Players[player.Index], player) &&
+            ReferenceEquals(player.Account, account) && player.ConnectionAlive && player.IsLoggedIn &&
+            ReferenceEquals(player.GetCurrentServer(), world);
+        async ValueTask Claim(IEnumerable<Bag> bags, bool single)
+        {
+            try
+            {
+                await world.Dispatcher.SwitchAsync();
+                int received = 0;
+                foreach (var bag in bags)
+                {
+                    if (!Current()) return;
+                    bool ok = await ReceiveBagAsync(player, bag, Current, single);
+                    await world.Dispatcher.SwitchAsync();
+                    if (!Current()) return;
+                    if (ok) received++;
+                }
+                if (!single) player.SendSuccessMessage(received > 0
+                    ? GetString($"成功领取{received}个进度礼包!") : GetString("没有进度礼包可以领取!"));
+            }
+            catch (Exception error)
+            {
+                UnifierApi.Logger.Error("[ProgressBag] 礼包执行中断，已记录的领取不会自动重发：" + error.Message);
+            }
+        }
         void ShowBag(List<string> line)
         {
             if (!PaginationTools.TryParsePageNumber(args.Parameters, 1, args.Player, out var pageNumber))
@@ -123,15 +172,7 @@ public class Plugin : LazyPlugin
         }
         else if (args.Parameters.Count == 1 && args.Parameters[0] == "rall")
         {
-            var i = 0;
-            foreach (var bag in Config.Instance.Bag)
-            {
-                if (this.ReceiveBag(args.Player, bag, false))
-                {
-                    i++;
-                }
-            }
-            args.Player.SendSuccessMessage(i > 0 ? GetString($"成功领取{i}个进度礼包!") : GetString("没有进度礼包可以领取!"));
+            _ = Claim(Config.Instance.Bag.ToArray(), false);
         }
         else if (args.Parameters.Count == 2 && args.Parameters[0] == "r")
         {
@@ -139,7 +180,7 @@ public class Plugin : LazyPlugin
             {
                 if (bag.Name == args.Parameters[1])
                 {
-                    this.ReceiveBag(args.Player, bag);
+                    _ = Claim(new[] { bag }, true);
                     return;
                 }
             }

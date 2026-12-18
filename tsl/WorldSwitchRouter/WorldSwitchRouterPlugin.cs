@@ -63,7 +63,9 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 
 	private static string configPath = "";
 
-	private static Settings settings = new Settings();
+	private static volatile bool running;
+	private static long nextSweep;
+	private static volatile Settings settings = new Settings();
 
 	private static readonly ConcurrentDictionary<string, Pending> pending = new ConcurrentDictionary<string, Pending>(StringComparer.OrdinalIgnoreCase);
 
@@ -108,6 +110,9 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 			configPath = "";
 		}
 		LoadSettings(createIfMissing: true);
+		running = true;
+		UnifierApi.EventHub.Game.PostUpdate.Register(OnTick, HandlerPriority.Normal);
+		UnifierApi.EventHub.Game.IdleUpdate.Register(OnTick, HandlerPriority.Normal);
 		UnifierApi.EventHub.Coordinator.SwitchJoinServer.Register(OnSwitchJoinServer, HandlerPriority.Lowest);
 		UnifierApi.EventHub.Coordinator.PreServerTransfer.Register(OnPreServerTransfer, HandlerPriority.Normal);
 		UnifierApi.EventHub.Coordinator.PostServerTransfer.Register(OnPostServerTransfer, HandlerPriority.Normal);
@@ -302,26 +307,7 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 			{
 				TShock.Log.Info($"[WorldSwitchRouter] [打点] PreServerTransfer t={DateTime.Now:HH:mm:ss.fff} who={who} {fName}->{tName} ip={tSPlayer.IP}", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 216);
 			}
-			Task.Run(async () =>
-			{
-				Stopwatch sw = Stopwatch.StartNew();
-				bool flag = await SendWorldSwitchFrameAsync(pName, fName, tName).ConfigureAwait(continueOnCapturedContext: false);
-				sw.Stop();
-				if (settings.TraceTimeline)
-				{
-					TShock.Log.Info($"[WorldSwitchRouter] [打点] 信号帧发出 t={DateTime.Now:HH:mm:ss.fff} ok={flag} 用时={sw.ElapsedMilliseconds}ms {fName}->{tName}", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 221);
-				}
-				if (!flag)
-				{
-					try
-					{
-						TShock.Log.Warning($"[WorldSwitchRouter] 信号帧发送失败（不影响原生转移）：{pName} 「{fName}」→「{tName}」", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 223);
-					}
-					catch
-					{
-					}
-				}
-			});
+			_ = SignalAsync(pName, fName, tName);
 		}
 		else
 		{
@@ -338,59 +324,114 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 			{
 				return;
 			}
-			pending[text] = new Pending(target.Name, DateTime.UtcNow.AddSeconds(Math.Max(5, settings.PendingTtlSeconds)));
+			if (server == null) return;
 			args.Handled = true;
 			args.StopPropagation = true;
-			TSPlayer p = tSPlayer;
-			string playerName = tSPlayer.Name ?? "";
-			string fromName = server?.Name ?? "";
-			string targetName = target.Name;
-			string message = settings.SwitchMessage.Replace("{世界}", targetName);
-			int waitMs = Math.Max(300, settings.WaitBeforeDisconnectMs);
-			bool sendFrame = settings.SendWorldSwitchFrame;
-			TShock.Log.Info($"[WorldSwitchRouter] 拦截内部转移：{playerName}({tSPlayer.IP}) 「{fromName}」→「{targetName}」，按 B-2 走断开重连（待定目标已记录）", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 250);
-			Task.Run(async () =>
-			{
-				_ = 1;
-				try
-				{
-					if (sendFrame && !(await SendWorldSwitchFrameAsync(playerName, fromName, targetName).ConfigureAwait(continueOnCapturedContext: false)))
-					{
-						try
-						{
-							p.SendErrorMessage("世界切换暂时不可用（维度链路未就绪），请稍后再试。");
-						}
-						catch
-						{
-						}
-						TShock.Log.Warning("[WorldSwitchRouter] 世界切换帧发送失败：" + playerName + " 的换世界已取消（未断开，玩家留在原世界）", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 259);
-					}
-					else
-					{
-						try
-						{
-							p.SendInfoMessage(message);
-						}
-						catch
-						{
-						}
-						await Task.Delay(waitMs).ConfigureAwait(continueOnCapturedContext: false);
-						HardDrop(p, playerName, targetName);
-					}
-				}
-				catch (Exception ex)
-				{
-					try
-					{
-						TShock.Log.Warning("[WorldSwitchRouter] 断开玩家失败: " + ex.Message, null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 270);
-					}
-					catch
-					{
-					}
-				}
-			});
+			var route = new Pending(target.Name, DateTime.UtcNow.AddSeconds(Math.Max(5, settings.PendingTtlSeconds)));
+			var request = new Drop(tSPlayer, tSPlayer.Client.Socket, server, text, route,
+				settings.SwitchMessage.Replace("{世界}", target.Name), Math.Max(300, settings.WaitBeforeDisconnectMs),
+				settings.SendWorldSwitchFrame ? SendWorldSwitchFrameAsync(tSPlayer.Name ?? "", server.Name, target.Name) : Task.FromResult(true));
+			pending[text] = route;
+			drops[tSPlayer.Index] = request;
 		}
 	}
+
+	// Only the service-to-service frame is asynchronous. Player access stays on the source world.
+	private static async Task SignalAsync(string pName, string fName, string tName)
+	{
+		Stopwatch sw = Stopwatch.StartNew();
+		bool flag = await SendWorldSwitchFrameAsync(pName, fName, tName).ConfigureAwait(continueOnCapturedContext: false);
+		sw.Stop();
+		if (settings.TraceTimeline)
+		{
+			TShock.Log.Info($"[WorldSwitchRouter] [打点] 信号帧发出 t={DateTime.Now:HH:mm:ss.fff} ok={flag} 用时={sw.ElapsedMilliseconds}ms {fName}->{tName}", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 221);
+		}
+		if (!flag)
+		{
+			try
+			{
+				TShock.Log.Warning($"[WorldSwitchRouter] 信号帧发送失败（不影响原生转移）：{pName} 「{fName}」→「{tName}」", null, null, 0, "WorldSwitchRouterPlugin.cs", "OnPreServerTransfer", 223);
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	private sealed record Drop(TSPlayer Player, object Socket, ServerContext Source, string Key,
+		Pending Route, string Message, int DelayMs, Task<bool> Frame)
+	{
+		public long Due;
+	}
+	private static readonly ConcurrentDictionary<int, Drop> drops = new();
+
+	private static void Cancel(KeyValuePair<int, Drop> entry)
+	{
+		if (drops.TryRemove(entry)) pending.TryRemove(new KeyValuePair<string, Pending>(entry.Value.Key, entry.Value.Route));
+	}
+
+	private static void OnTick(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
+	{
+		if (!running) return;
+		if (!pending.IsEmpty)
+		{
+			long sweep = Volatile.Read(ref nextSweep);
+			long stamp = Environment.TickCount64;
+			if (stamp >= sweep && Interlocked.CompareExchange(ref nextSweep, stamp + 1000, sweep) == sweep)
+			{
+				var utc = DateTime.UtcNow;
+				foreach (var item in pending)
+					if (item.Value.ExpireUtc <= utc) pending.TryRemove(item);
+			}
+		}
+		if (drops.IsEmpty) return;
+		foreach (var entry in drops)
+		{
+			var job = entry.Value;
+			if (!ReferenceEquals(job.Source, args.Content.Server)) continue;
+			var player = job.Player;
+			if (!settings.Enabled || !IsDropMode() || !ReferenceEquals(TShock.Players[entry.Key], player) || !player.ConnectionAlive ||
+				!ReferenceEquals(player.Client.Socket, job.Socket) || !ReferenceEquals(player.GetCurrentServer(), job.Source) ||
+				!ReferenceEquals(pending.GetValueOrDefault(job.Key), job.Route) || DateTime.UtcNow >= job.Route.ExpireUtc)
+			{
+				Cancel(entry);
+				continue;
+			}
+			if (!job.Frame.IsCompleted) continue;
+			if (!job.Frame.IsCompletedSuccessfully || !job.Frame.Result)
+			{
+				Cancel(entry);
+				player.SendErrorMessage("世界切换暂时不可用（维度链路未就绪），请稍后再试。");
+				continue;
+			}
+			long now = Environment.TickCount64;
+			if (job.Due == 0)
+			{
+				job.Due = now + job.DelayMs;
+				player.SendInfoMessage(job.Message);
+			}
+			else if (now >= job.Due && drops.TryRemove(entry))
+				HardDrop(player, player.Name, job.Route.WorldName);
+		}
+	}
+
+	public override Task ShutdownAsync(CancellationToken cancellationToken = default)
+	{
+		if (!running) return Task.CompletedTask;
+		running = false;
+		UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnTick);
+		UnifierApi.EventHub.Game.IdleUpdate.UnRegister(OnTick);
+		UnifierApi.EventHub.Coordinator.SwitchJoinServer.UnRegister(OnSwitchJoinServer);
+		UnifierApi.EventHub.Coordinator.PreServerTransfer.UnRegister(OnPreServerTransfer);
+		UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnPostServerTransfer);
+		drops.Clear();
+		pending.Clear();
+		dimensionPlugin = null;
+		return Task.CompletedTask;
+	}
+
+	public override ValueTask DisposeAsync(bool disposing) =>
+		disposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
 
 	private static void OnPostServerTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
 	{
@@ -417,7 +458,6 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 
 	private static async Task<bool> SendWorldSwitchFrameAsync(string player, string from, string to)
 	{
-		_ = 1;
 		try
 		{
 			object? obj = dimensionPlugin;
@@ -495,6 +535,8 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 
 	private static object SelfTest(RestRequestArgs args)
 	{
+		if (!running || UnifiedServerCoordinator.Servers.Any(s => s.Dispatcher.CheckAccess()))
+			return new Dictionary<string, object> { ["status"] = "503", ["error"] = "路由自测不可用" };
 		string param = GetParam(args, "player");
 		string param2 = GetParam(args, "from");
 		string param3 = GetParam(args, "to");
@@ -506,7 +548,10 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 				["error"] = "需要 player 与 to 参数（from 可空）"
 			};
 		}
-		bool result = SendWorldSwitchFrameAsync(param, param2, param3).GetAwaiter().GetResult();
+		// Synchronous REST endpoint, never called from a world tick.
+		bool result;
+		try { result = SendWorldSwitchFrameAsync(param, param2, param3).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+		catch (TimeoutException) { result = false; }
 		TShock.Log.Info($"[WorldSwitchRouter] 自测发帧：player={param} from={param2} to={param3} → sent={result}（bridgeLocated={dimensionPlugin != null}）", null, null, 0, "WorldSwitchRouterPlugin.cs", "SelfTest", 354);
 		return new Dictionary<string, object>
 		{

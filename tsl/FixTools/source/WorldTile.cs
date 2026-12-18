@@ -6,7 +6,6 @@ using Terraria;
 using Terraria.DataStructures;
 using System.Diagnostics;
 using Terraria.ID;
-using Terraria.Utilities;
 using TShockAPI;
 using UnifierTSL.Servers;
 using static FixTools.FixTools;
@@ -19,12 +18,13 @@ namespace FixTools;
 /// <summary>
 /// 世界图格操作类，提供地图快照修复、建筑复制粘贴、撤销等功能。
 /// </summary>
-public static class WorldTile
+public static partial class WorldTile
 {
     #region 内部数据结构
     // 内部类 TileData：用于封装一个区域内的所有图格、箱子、实体和标牌数据
     public class TileData
     {
+        internal bool HasInactive;
         public Terraria.TileData[,]? Tiles; // 图格二维数组，[x,y] 对应区域内的图格
         public List<Chest>? Chests; // 箱子列表
         public List<EntityData>? EntData; // 实体列表（如训练假人、物品框等）
@@ -179,16 +179,17 @@ public static class WorldTile
             }
 
             // 将快照文件解压到临时目录，文件名包含时间戳
-            string snapPath = Path.Combine(RestoreDir, $"{SnapPre}{DateTime.Now:HHmmss}{TwsExt}");
-            snapEntry.Open().CopyTo(File.Create(snapPath));
+            string snapPath = Path.Combine(RestoreDir, $"{SnapPre}{Guid.NewGuid():N}{TwsExt}");
+            snapEntry.ExtractToFile(snapPath);
+            Mydata.rwSign = string.Empty;
             Mydata.rwSnap = snapPath; // 保存路径到玩家数据
 
             // 查找 .sgn 标牌文件条目（可选）
             var signEntry = zip.Entries.FirstOrDefault(e => e.Name.EndsWith(SgnExt, StringComparison.OrdinalIgnoreCase));
             if (signEntry != null)
             {
-                string signPath = Path.Combine(RestoreDir, $"{SignPre}{DateTime.Now:HHmmss}{SgnExt}");
-                signEntry.Open().CopyTo(File.Create(signPath));
+                string signPath = Path.Combine(RestoreDir, $"{SignPre}{Guid.NewGuid():N}{SgnExt}");
+                signEntry.ExtractToFile(signPath);
                 Mydata.rwSign = signPath; // 保存标牌文件路径
             }
 
@@ -207,19 +208,19 @@ public static class WorldTile
     public static void UndoCmd(TSPlayer plr)
     {
         var srv = plr.GetCurrentServer();
-        // 弹出该玩家的撤销操作栈顶元素
-        var op = PopUndo(srv, plr.Name);
+        if (edits.ContainsKey(srv))
+        {
+            plr.SendMessage("编辑尚未完成，请稍后撤销。", color);
+            return;
+        }
+        var op = LoadUndo(srv, plr.Name).FirstOrDefault();
         if (op == null)
         {
             plr.SendMessage("\n没有可撤销的操作记录", color);
             return;
         }
 
-        // 修复图格：将区域还原为操作前的状态，count 接收修复的图格数量
-        int count = FixTile(srv, op.Area, op.BeforeState, 0);
-        // 修复箱子/实体/标牌
-        FixItem(srv, op.BeforeState);
-        plr.SendMessage(Grad($"\n撤销成功！恢复 {count} 个图格"), color);
+        QueueEdit(srv, plr, op.Area, "撤销", op.BeforeState, undo: true);
     }
     #endregion
 
@@ -324,32 +325,7 @@ public static class WorldTile
         }
 
         Rectangle rect = new Rectangle(startX, startY, w, h);
-        // 保存粘贴前的区域状态以便撤销
-        var before = GetTileData(srv, rect);
-        var stack = LoadUndo(srv, plr.Name);
-        stack.Push(new UndoOperation { Area = rect, BeforeState = before, Timestamp = DateTime.Now });
-        SaveUndo(plr.Name, stack);
-
-        // 将建筑数据偏移到目标坐标
-        TileData? data = CloneOff(clip, startX, startY);
-
-        int count = 0;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        // 异步执行粘贴操作，避免阻塞主线程
-        Task.Run(() =>
-        {
-            // 先清除目标区域内的所有箱子、实体、标牌
-            KillAll(srv, startX, startX + w - 1, startY, startY + h - 1);
-            count = FixTile(srv, rect, data, count); // 粘贴图格
-        }).ContinueWith(_ =>
-        {
-            FixItem(srv, data); // 粘贴箱子、实体、标牌
-            sw.Stop();
-
-            plr.SendMessage(Grad($"粘贴 {input} 完成！已创造: {count} 个图格," +
-                                         $"用时 {sw.ElapsedMilliseconds} ms\n" +
-                                         $"撤销操作:/pt bk"), color);
-        });
+        QueueEdit(srv, plr, rect, $"粘贴 {input}", CloneOff(clip, startX, startY));
     }
 
     /// <summary>
@@ -484,6 +460,14 @@ public static class WorldTile
         x2++; y2++; // 包含终点图格（通常拉线时是点对点，这里扩展到包含整个矩形）
         Rectangle rect = new Rectangle(x1, y1, x2 - x1, y2 - y1);
 
+        if (!Mydata.rwFix && string.IsNullOrEmpty(Mydata.rwCopy) && Mydata.rw == 0) return;
+        e.Handled = true;
+        if (edits.ContainsKey(srv))
+        {
+            plr.SendMessage("当前世界有未完成的编辑，请稍后再试。", color);
+            return;
+        }
+
         if (Mydata.rwFix) // 修复模式
         {
             string snapPath = Mydata.rwSnap;
@@ -503,40 +487,16 @@ public static class WorldTile
             var data = ReadWTile(srv, snapPath, rect, signPath);
             if (data == null) return;
 
-            // 保存当前区域状态以便撤销
-            var beforeState = GetTileData(srv, rect);
-            var stack = LoadUndo(srv, plr.Name);
-            stack.Push(new UndoOperation { Area = rect, BeforeState = beforeState, Timestamp = DateTime.Now });
-            SaveUndo(plr.Name, stack);
-
-            var count = 0;
-            var sw = Stopwatch.StartNew();
-
-            Task.Run(() =>
+            if (QueueEdit(srv, plr, rect, "恢复区域", data, completed: () =>
             {
-                // 清除区域内的箱子/实体/标牌
-                KillAll(srv, rect.Left, rect.Right, rect.Top, rect.Bottom);
-                count = FixTile(srv, rect, data, count); // 恢复图格
-
-            }).ContinueWith(_ =>
+                File.Delete(snapPath);
+                if (!string.IsNullOrEmpty(signPath)) File.Delete(signPath);
+            }))
             {
-                FixItem(srv, data); // 恢复箱子/实体/标牌
-                // 删除临时快照文件
-                if (File.Exists(snapPath)) File.Delete(snapPath);
-                if (File.Exists(signPath)) File.Delete(signPath);
-
-                // 清除玩家的修复状态
                 Mydata.rwFix = false;
-                Mydata.rwSnap = string.Empty;
-                Mydata.rwSign = string.Empty;
-                sw.Stop();
-
-                plr.SendMessage(Grad($"已恢复区域: {count} 个图格, " +
-                                             $"用时 {sw.ElapsedMilliseconds} ms\n" +
-                                             $"撤销操作:/pt bk"), color);
-            });
-
-            e.Handled = true; // 标记事件已处理，阻止后续逻辑
+                Mydata.rwSnap = Mydata.rwSign = string.Empty;
+            }
+            return;
         }
         else if (!string.IsNullOrEmpty(Mydata.rwCopy))
         {
@@ -571,22 +531,13 @@ public static class WorldTile
             // 覆盖方向（用于方块放置的朝向）
             Mydata.rwDir = dir;
 
-            // 保存撤销状态等（不变）
-            var beforeState = GetTileData(srv, rect);
-            var stack = LoadUndo(srv, plr.Name);
-            stack.Push(new UndoOperation { Area = rect, BeforeState = beforeState, Timestamp = DateTime.Now });
-            SaveUndo(plr.Name, stack);
-
-            var sw = Stopwatch.StartNew();
-            Task.Run(() => ExecuteEdit(srv, rect, op, a1, a2, a3, dir, toolMode)).ContinueWith(_ =>
+            if (QueueEdit(srv, plr, rect, "操作", edit: (part, inactive) =>
+                ExecuteEdit(srv, part, op, a1, a2, a3, dir, toolMode, inactive)))
             {
-                sw.Stop();
-                plr.SendMessage(Grad($"操作完成，用时 {sw.ElapsedMilliseconds} ms\n撤销操作：/pt bk"), color);
                 Mydata.rw = 0;
                 Mydata.rwA1 = Mydata.rwA2 = Mydata.rwA3 = 0;
                 Mydata.rwToolMode = 0;
-            });
-            e.Handled = true;
+            }
         }
     }
     #endregion
@@ -634,30 +585,25 @@ public static class WorldTile
     /// <summary>
     /// 将指定区域的图格替换为 TileData 中的数据，并返回修改的图格数量。
     /// </summary>
-    private static int FixTile(ServerContext srv, Rectangle rect, TileData data, int count)
+    private static int FixTile(ServerContext srv, Rectangle rect, TileData data, int count, int start = 0, int end = int.MaxValue)
     {
         if (data.Tiles != null)
         {
-            for (int x = 0; x < rect.Width; x++)
+            end = Math.Min(end, rect.Width * rect.Height);
+            for (int n = start; n < end; n++)
             {
-                for (int y = 0; y < rect.Height; y++)
+                int x = n / rect.Height, y = n % rect.Height;
+                int wx = rect.X + x, wy = rect.Y + y;
+                if (wx < 0 || wx >= srv.Main.maxTilesX ||
+                    wy < 0 || wy >= srv.Main.maxTilesY) continue;
+
+                var backup = data.Tiles[x, y];      // 要恢复的图格
+                // Compare the real tile, including inactive blocks and all four slope directions.
+                if (!backup.Equals(srv.Main.tile[wx, wy]))
                 {
-                    int wx = rect.X + x, wy = rect.Y + y;
-                    if (wx < 0 || wx >= srv.Main.maxTilesX ||
-                        wy < 0 || wy >= srv.Main.maxTilesY) continue;
-
-                    var backup = data.Tiles[x, y];      // 要恢复的图格
-                    var current = srv.Main.tile[wx, wy]; // 当前图格（若为 null 则新建）
-
-                    // 使用 TileSnapshot.TileStruct 比较两个图格是否相同（避免不必要的网络发送）
-                    var tsBackup = TileSnapshot.TileStruct.From(srv, backup);
-                    var tsCurrent = TileSnapshot.TileStruct.From(srv, current);
-                    if (!tsBackup.Equals(tsCurrent))
-                    {
-                        srv.Main.tile[wx, wy].CopyFrom(backup); // 复制数据
-                        count++;
-                        srv.NetMessage.SendTileSquare(-1, wx, wy); // 向所有客户端发送该图格的更新
-                    }
+                    srv.Main.tile[wx, wy].CopyFrom(backup); // 复制数据
+                    count++;
+                    srv.NetMessage.SendTileSquare(-1, wx, wy); // 向所有客户端发送该图格的更新
                 }
             }
         }
@@ -718,13 +664,13 @@ public static class WorldTile
             {
                 // 读取标牌（如果不存在则创建）
                 int sid = Sign.ReadSign(srv, sign.x, sign.y, true);
-                srv.Main.sign[sid].text = sign.text; // 设置文本
+                if (sid >= 0) srv.Main.sign[sid].text = sign.text; // 设置文本
             }
         }
 
         // 强制所有玩家重新加载图格区域（将他们的 TileSections 标记为未加载）
         for (int i = 0; i < TShock.Players.Length; i++)
-            if (TShock.Players[i]?.Active == true)
+            if (TShock.Players[i] is { Active: true } player && ReferenceEquals(player.GetCurrentServer(), srv))
                 for (int j = 0; j < srv.Main.maxSectionsX; j++)
                     for (int k = 0; k < srv.Main.maxSectionsY; k++)
                         srv.Netplay.Clients[i].TileSections[j, k] = false;
@@ -822,12 +768,11 @@ public static class WorldTile
                     ts.Apply(ref res.Tiles[x, y]); // 将快照数据应用到新 Tile 对象
                 }
 
-            // 复制箱子（只要箱子覆盖的任何一个图格在区域内就包含）
+            // 复制箱子（按箱子锚点归属区域）
             foreach (var c in srv.TileSnapshot._chests)
             {
                 if (c == null) continue;
-                if (rect.Contains(c.x, c.y) || rect.Contains(c.x + 1, c.y) ||
-                    rect.Contains(c.x, c.y + 1) || rect.Contains(c.x + 1, c.y + 1))
+                if (rect.Contains(c.x, c.y))
                     res.Chests.Add(CloneChest(c, 0, 0)); // 使用辅助方法深拷贝
             }
 
@@ -841,7 +786,7 @@ public static class WorldTile
             srv.TileSnapshot.Clear(); // 清理快照
 
             if (signPath != null && File.Exists(signPath))
-                res.Signs = LoadSigns(signPath); // 加载标牌
+                res.Signs = LoadSigns(signPath).Where(s => rect.Contains(s.x, s.y)).ToList(); // 加载标牌
 
             return res;
         }
@@ -862,30 +807,39 @@ public static class WorldTile
     {
         Rectangle rect = new Rectangle(startX, startY, endX - startX + 1, endY - startY + 1);
 
-        // 移除所有在区域内的实体
-        var toRemove = srv.TileEntity.ByPosition.Values
-            .Where(te => rect.Contains(te.Position.X, te.Position.Y)).ToList();
-        foreach (var te in toRemove) srv.TileEntity.Remove(te);
+        ClearRange(srv, rect, 0, rect.Width * rect.Height);
+    }
 
-        // 遍历区域内每个图格
-        for (int x = startX; x <= endX; x++)
-            for (int y = startY; y <= endY; y++)
-            {
-                ref var tile = ref srv.Main.tile[x, y];
-                if (tile == null || !tile.active()) continue;
+    private static void ClearRange(ServerContext srv, Rectangle rect, int start, int end)
+    {
+        if (start == 0)
+        {
+            var toRemove = srv.TileEntity.ByPosition.Values
+                .Where(te => rect.Contains(te.Position.X, te.Position.Y)).ToList();
+            foreach (var te in toRemove) srv.TileEntity.Remove(te);
+        }
 
-                // 如果是箱子类图格，销毁箱子
-                if (TileID.Sets.BasicChest[tile.type] ||
-                    TileID.Sets.BasicChestFake[tile.type] ||
-                    TileID.Sets.BasicDresser[tile.type])
-                    srv.Chest.DestroyChest(x, y);
+        for (int n = start; n < end; n++)
+        {
+            int x = rect.X + n / rect.Height, y = rect.Y + n % rect.Height;
+            ref var tile = ref srv.Main.tile[x, y];
+            if (!tile.active()) continue;
 
-                // 如果是标牌类图格，销毁标牌
-                if (tile.type == TileID.Signs ||
-                    tile.type == TileID.Tombstones ||
-                    tile.type == TileID.AnnouncementBox)
-                    Sign.KillSign(srv, x, y);
-            }
+            // 如果是箱子类图格，销毁箱子
+            if (TileID.Sets.BasicChest[tile.type] ||
+                TileID.Sets.BasicChestFake[tile.type] ||
+                TileID.Sets.BasicDresser[tile.type])
+                srv.Chest.DestroyChest(x, y);
+
+            // 如果是标牌类图格，销毁标牌
+            if (tile.type == TileID.Signs ||
+                tile.type == TileID.Tombstones ||
+                tile.type == TileID.AnnouncementBox ||
+                tile.type == TileID.ArrowSign ||
+                tile.type == TileID.PaintedArrowSign ||
+                tile.type == TileID.TatteredWoodSign)
+                Sign.KillSign(srv, x, y);
+        }
     }
     #endregion
 
@@ -893,12 +847,23 @@ public static class WorldTile
     /// <summary>
     /// 将玩家的撤销栈保存到文件（GZip 压缩）
     /// </summary>
-    private static void SaveUndo(string playerName, Stack<UndoOperation> stack)
+    private static void SaveUndo(ServerContext srv, string playerName, Stack<UndoOperation> stack)
     {
         if (!Directory.Exists(RestoreDir)) Directory.CreateDirectory(RestoreDir);
-        string path = Path.Combine(RestoreDir, $"{playerName}_undo.bak");
+        string path = Path.Combine(RestoreDir, $"{srv.Main.ActiveWorldFileData.UniqueId:N}_{playerName}_undo.bak");
+        string temp = path + ".tmp";
+        try
+        {
+            WriteUndo(temp, stack);
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    private static void WriteUndo(string path, Stack<UndoOperation> stack)
+    {
         using var fs = new FileStream(path, FileMode.Create);
-        using var gz = new GZipStream(fs, CompressionLevel.Optimal);
+        using var gz = new GZipStream(fs, CompressionLevel.Fastest);
         using var writer = new BinaryWriter(gz);
         writer.Write(stack.Count); // 写入栈大小
         foreach (var op in stack)
@@ -917,7 +882,7 @@ public static class WorldTile
     /// </summary>
     private static Stack<UndoOperation> LoadUndo(ServerContext srv, string playerName)
     {
-        string path = Path.Combine(RestoreDir, $"{playerName}_undo.bak");
+        string path = Path.Combine(RestoreDir, $"{srv.Main.ActiveWorldFileData.UniqueId:N}_{playerName}_undo.bak");
         if (!File.Exists(path)) return new Stack<UndoOperation>();
         using var stream = new GZipStream(new FileStream(path, FileMode.Open), CompressionMode.Decompress);
         using var reader = new BinaryReader(stream);
@@ -949,7 +914,7 @@ public static class WorldTile
         var stack = LoadUndo(srv, playerName);
         if (stack.Count == 0) return null;
         var op = stack.Pop();
-        SaveUndo(playerName, stack);
+        SaveUndo(srv, playerName, stack);
         return op;
     }
     #endregion
@@ -1111,13 +1076,14 @@ public static class WorldTile
                 int wx = rect.X + x, wy = rect.Y + y;
                 var tile = srv.Main.tile[wx, wy];
                 data.Tiles[x, y] = tile;
+                data.HasInactive |= tile.inActive();
             }
 
-        // 复制箱子（只要箱子覆盖的区域与矩形有交集）
+        // 复制箱子（按箱子锚点归属区域）
         foreach (var c in srv.Main.chest)
         {
             if (c == null) continue;
-            if (rect.Contains(c.x, c.y) || rect.Contains(c.x + 1, c.y) || rect.Contains(c.x, c.y + 1) || rect.Contains(c.x + 1, c.y + 1))
+            if (rect.Contains(c.x, c.y))
                 data.Chests.Add(CloneChest(c, 0, 0)); // 使用辅助方法
         }
 
@@ -1210,7 +1176,7 @@ public static class WorldTile
         byte slope = tile.slope();
         bool half = tile.halfBrick();
         if (slope != 0)
-            writer.Write(slope);
+            writer.Write(slope == 4 ? (byte)5 : slope); // 旧格式 4 表示半砖，单独保留第四种斜坡
         else if (half)
             writer.Write((byte)4);
         else
@@ -1264,6 +1230,8 @@ public static class WorldTile
         byte slopeFlag = reader.ReadByte();
         if (slopeFlag == 4)
             tile.halfBrick(true);
+        else if (slopeFlag == 5)
+            tile.slope(4);
         else if (slopeFlag > 0 && slopeFlag < 4)
             tile.slope(slopeFlag);
 
@@ -1405,16 +1373,10 @@ public static class WorldTile
     #endregion
 
     #region 区域编辑实现
-    private static void ExecuteEdit(ServerContext srv, Rectangle rect, int op, int a1, int a2, int a3, int dir, int toolMode)
+    private static void ExecuteEdit(ServerContext srv, Rectangle rect, int op, int a1, int a2, int a3, int dir, int toolMode, bool hasInactive)
     {
-        // 对于 op == 13，需要先扫描区域
         if (op == 13)
         {
-            bool hasInactive = false;
-            // 扫描
-            for (int x = rect.X; x < rect.Right && !hasInactive; x++)
-                for (int y = rect.Y; y < rect.Bottom && !hasInactive; y++)
-                    hasInactive = srv.Main.tile[x, y].inActive();
             // 统一设置
             for (int x = rect.X; x < rect.Right; x++)
                 for (int y = rect.Y; y < rect.Bottom; y++)

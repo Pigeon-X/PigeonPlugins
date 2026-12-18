@@ -1165,22 +1165,69 @@ internal class PoutCmd
     #endregion
 
     #region 带倒计时通知并关服
-    private static void Notify_offServer()
+    private static void Notify_offServer() => BeginMaintenance(false);
+
+    private sealed class Maintenance(bool reset)
     {
-        CompatHooks.Broadcast($"[{PluginName}]：服务器即将[c/DC143C:开始修复地图区块缺失bug]...", color);
-        for (var i = 10; i >= 0; i--)
+        public readonly bool Reset = reset;
+        public readonly ProgressControl.Countdown Countdown = new();
+        public long CheckAfter;
+    }
+
+    private static Maintenance? pending;
+
+    private static void BeginMaintenance(bool reset)
+    {
+        var plan = new Maintenance(reset);
+        plan.Countdown.Start(reset ? 5 : 10);
+        if (Interlocked.CompareExchange(ref pending, plan, null) != null)
         {
-            CompatHooks.Broadcast(string.Format($"[{PluginName}]：{i}秒后关闭服务器..."), color2);
-            Thread.Sleep(1000);
+            TShock.Log.ConsoleWarn("[FixTools] 已有维护倒计时，忽略重复请求");
+            return;
         }
+        CompatHooks.Broadcast(reset
+            ? $"[{PluginName}]：服务器即将[c/DC143C:开始重置]..."
+            : $"[{PluginName}]：服务器即将[c/DC143C:开始修复地图区块缺失bug]...", color);
+    }
 
-        // 踢出玩家确保SSC角色保存
-        TShock.Players.ForEach(delegate (TSPlayer? p)
+    internal static void CancelMaintenance() => Interlocked.Exchange(ref pending, null);
+
+    internal static void AdvanceMaintenance(long now)
+    {
+        var plan = Volatile.Read(ref pending);
+        if (plan == null) return;
+        if (plan.CheckAfter == 0)
         {
-            p?.Kick($"{PluginName} 正在修复地图区块缺失bug,请10秒后重进", true, true);
-        });
+            if (!plan.Countdown.TryAdvance(now, out int seconds)) return;
+            if (seconds > 0)
+            {
+                CompatHooks.Broadcast($"[{PluginName}]：{seconds}秒后关闭服务器...", color2);
+                return;
+            }
 
-        TShockAPI.Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/off");
+            plan.CheckAfter = now + 500;
+            foreach (var player in TShock.Players)
+            {
+                if (player == null || !player.ConnectionAlive || player.GetCurrentServer() is not { } world) continue;
+                world.Dispatcher.Post(() =>
+                {
+                    if (ReferenceEquals(Volatile.Read(ref pending), plan) &&
+                        ReferenceEquals(TShock.Players[player.Index], player) && player.ConnectionAlive &&
+                        ReferenceEquals(player.GetCurrentServer(), world))
+                        player.Kick(plan.Reset ? $"{PluginName} 服务器已开始重置..."
+                            : $"{PluginName} 正在修复地图区块缺失bug,请10秒后重进", true, true);
+                });
+            }
+            return;
+        }
+        if (now < plan.CheckAfter || Interlocked.CompareExchange(ref pending, null, plan) != plan) return;
+        if (TShockAPI.Utils.GetActivePlayerCount() != 0)
+        {
+            TShock.Log.ConsoleWarn("[FixTools] 玩家尚未全部离线，已取消维护");
+            return;
+        }
+        if (plan.Reset) CompleteReset(CompatHooks.ServerTarget);
+        else TShockAPI.Commands.HandleCommand(new CommandExecutor(null, byte.MaxValue), "/off");
     }
     #endregion
 
@@ -1261,24 +1308,11 @@ internal class PoutCmd
             return;
         }
 
-        CompatHooks.Broadcast($"[{PluginName}]：服务器即将[c/DC143C:开始重置]...", color);
-        for (var i = 5; i >= 0; i--)
-        {
-            CompatHooks.Broadcast(string.Format($"[{PluginName}]：{i}秒后关闭服务器..."), color2);
-            Thread.Sleep(1000);
-        }
+        BeginMaintenance(true);
+    }
 
-        // 踢出玩家确保SSC角色保存
-        TShock.Players.ForEach(delegate (TSPlayer? p)
-        {
-            p?.Kick($"{PluginName} 服务器已开始重置...", true, true);
-        });
-
-        // 踢完人等待0.5秒确保所有玩家数据保存完成
-        Thread.Sleep(500);
-
-        // 服务器还有人则返回
-        if (TShockAPI.Utils.GetActivePlayerCount() != 0) return;
+    private static void CompleteReset(TSPlayer plr)
+    {
 
         // ================================================================
         // 世界重建改由 TSM 控制面执行（POST /tsm/world/rebuild）。

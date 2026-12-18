@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../LazyAPI/UtslReferences.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../source/FixTools.UnifierTSL.csproj" />
+    <Compile Include="../source/ProgressControl/Countdown.cs" Link="Countdown.cs" />
+    <Compile Include="../../CommandTool/tests/Fixtures.cs" Link="Fixtures.cs" />
+    <Reference Include="MonoMod.RuntimeDetour" HintPath="$(UtslReferenceDir)/MonoMod.RuntimeDetour.dll" />
+    <Reference Include="SQLitePCLRaw.batteries_v2;SQLitePCLRaw.core;SQLitePCLRaw.provider.e_sqlite3">
+      <HintPath>$(TShockLibraryDir)/%(Identity).dll</HintPath>
+    </Reference>
+    <Reference Update="@(Reference)" Private="true" />
+    <Content Include="$(UtslReferenceDir)/*.dll;$(TShockLibraryDir)/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(TShockReferenceDir)/runtimes/win-x64/native/e_sqlite3.dll" Link="e_sqlite3.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

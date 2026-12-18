@@ -14,7 +14,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../tshock/TeleportRequest/Config.cs" Link="Config.cs" />
-    <Compile Include="../../../tshock/TeleportRequest/TPRequest.cs" Link="TPRequest.cs" />
     <Compile Include="TeleportRequestPlugin.cs" />
   </ItemGroup>
   <ItemGroup>
