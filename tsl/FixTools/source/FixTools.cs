@@ -23,6 +23,7 @@ namespace FixTools;
 public partial class FixTools : TerrariaPlugin
 {
     #region 插件信息
+    public override int InitializationOrder => 11;
     public override string Name => PluginName;
     public override string Author => "羽学";
     public override Version Version => new(2026, 12, 17);
@@ -76,12 +77,12 @@ public partial class FixTools : TerrariaPlugin
     public FixTools(Main game) : base(game) { _game = game; }
     public override void Initialize()
     {
-        maintenanceOnly = File.Exists(Path.Combine(TShock.SavePath, "dimension-transfer.json"));
+        maintenanceOnly = AccountService.Required;
         if (maintenanceOnly)
         {
+            if (!AccountService.Ready) throw new InvalidOperationException("账号服务尚未就绪，拒绝切换到旧版全功能模式");
             LoadMaintenanceSettings();
-            using var role = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(TShock.SavePath, "dimension-transfer.json")));
-            if (role.RootElement.GetProperty("Role").GetString() == "live" && File.Exists(SurvivalPlan.PathName))
+            if (AccountService.Survival && File.Exists(SurvivalPlan.PathName))
                 survivalPlan = new SurvivalPlan();
             GeneralHooks.ReloadEvent += ReloadMaintenance;
             GetDataHandlers.PlayerSpawn.Register(BackupSpawn);
