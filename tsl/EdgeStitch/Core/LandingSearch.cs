@@ -2,6 +2,15 @@ namespace EdgeStitch.Core;
 
 internal static class LandingSearch
 {
+    // First controls can already include travel and gravity. Never accept a stale
+    // position from the opposite edge, and never move the player to get an ACK.
+    public static bool ArrivalMatches(float dx, float dy, float speed, long elapsedMs)
+    {
+        float ticks = Math.Clamp(elapsedMs, 0, 400) * .06f;
+        float radius = Math.Clamp(32 + speed * Math.Max(8, ticks) + .15f * ticks * ticks, 32, 128);
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
     // Y is in pixels. Floor candidates are whole tile tops under the player's feet.
     public static (int Inset, float Y) Choose(float sourceY, int height, int preferredInset,
         bool grounded, int range, Func<int, float, bool> clear, Func<int, float, bool> supported)

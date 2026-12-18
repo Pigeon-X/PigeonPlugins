@@ -45,3 +45,12 @@ foreach (bool day in new[] { true, false })
         throw new Exception("Transition guard");
 }
 Console.WriteLine("16 clock checks passed");
+if (!LandingSearch.ArrivalMatches(0, 0, 0, 0)
+    || !LandingSearch.ArrivalMatches(72, 0, 6, 240)
+    || !LandingSearch.ArrivalMatches(0, 60, 0, 400)
+    || LandingSearch.ArrivalMatches(72, 0, 0, 0)
+    || LandingSearch.ArrivalMatches(145, 0, 32, 500)
+    || LandingSearch.ArrivalMatches(80000, 0, 1, 2500)
+    || LandingSearch.ArrivalMatches(float.NaN, 1, 1, 100))
+    throw new Exception("Arrival confirmation bounds");
+Console.WriteLine("7 arrival checks passed");

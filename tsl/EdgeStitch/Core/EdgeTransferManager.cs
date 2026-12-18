@@ -146,8 +146,8 @@ public sealed class EdgeTransferManager
         if (!_pending.TryGetValue(args.Who, out var p) || p.Target != args.Server) return;
         if (!Owns(args.Who, p, args.Server)) { Remove(args.Who, p); return; }
         if (p.ClientArrived) return;
-        float allowed = Math.Clamp(32 + p.Velocity.Length() * 8, 32, 128);
-        if (p.Landed && Vector2.DistanceSquared(args.Packet.Position, p.Position) <= allowed * allowed)
+        if (p.Landed && LandingSearch.ArrivalMatches(args.Packet.Position.X - p.Position.X,
+            args.Packet.Position.Y - p.Position.Y, p.Velocity.Length(), Environment.TickCount64 - p.LastLandingAt))
         { p.ClientArrived = true; Remove(args.Who, p); return; }
         args.HandleMode = PacketHandleMode.Cancel; args.StopPropagation = true;
     }
