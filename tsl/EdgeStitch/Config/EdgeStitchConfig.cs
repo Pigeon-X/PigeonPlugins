@@ -50,7 +50,7 @@ public sealed class EdgeStitchConfig
     public int TriggerMarginTiles { get; set; } = 0;
 
     [JsonPropertyName("落点内缩_格")]
-    public int LandingInsetTiles { get; set; } = 2;
+    public int LandingInsetTiles { get; set; } = 1;
 
     /// <summary>兼容旧配置。落点按邻图可达边界计算。</summary>
     [JsonPropertyName("切片间距_格")]

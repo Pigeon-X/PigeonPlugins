@@ -6,8 +6,8 @@ internal static class LandingSearch
     public static (int Inset, float Y) Choose(float sourceY, int height, int preferredInset,
         bool grounded, int range, Func<int, float, bool> clear, Func<int, float, bool> supported)
     {
-        int first = Math.Clamp(preferredInset, 1, 2);
-        int second = 3 - first;
+        int first = Math.Clamp(preferredInset, 0, 1);
+        int second = 1 - first;
         // An airborne player keeps exact pixel Y if either edge column is open.
         if (!grounded)
         {

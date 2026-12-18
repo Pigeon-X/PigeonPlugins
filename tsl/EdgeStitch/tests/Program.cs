@@ -7,7 +7,7 @@ void Expect((int, float) actual, int inset, float height)
     if (actual != (inset, height)) throw new Exception($"Expected ({inset},{height}), got {actual}");
     checks++;
 }
-foreach (int inset in new[]{1, 2})
+foreach (int inset in new[]{1, 0})
 {
     for (int offset = -21; offset <= 21; offset++)
     {
@@ -17,7 +17,7 @@ foreach (int inset in new[]{1, 2})
     }
     Expect(LandingSearch.Choose(y, 42, inset, true, 10, (_, _) => true, (_, py) => py == y + 176), inset, y);
     Expect(LandingSearch.Choose(y, 42, inset, true, 20, (_, _) => false, (_, _) => true), inset, y);
-    Expect(LandingSearch.Choose(y, 42, inset, true, 20, (x, _) => x != inset, (_, _) => true), 3 - inset, y);
+    Expect(LandingSearch.Choose(y, 42, inset, true, 20, (x, _) => x != inset, (_, _) => true), 1 - inset, y);
     Expect(LandingSearch.Choose(y, 42, inset, false, 20, (_, _) => true, (_, _) => throw new Exception()), inset, y);
     Expect(LandingSearch.Choose(y, 42, inset, true, 20, (_, _) => true, (_, py) => py == y + 32 || py == y - 48), inset, y + 32);
     Expect(LandingSearch.Choose(y, 42, inset, true, 20, (_, _) => true, (_, py) => py == y + 16 || py == y - 16), inset, y - 16);
@@ -26,6 +26,8 @@ foreach (int inset in new[]{1, 2})
 foreach (bool grounded in new[]{false,true})
     Expect(LandingSearch.Choose(475.88f * 16, 42, 1, grounded, 20,
         (_, py) => py + 42 <= 472 * 16, (_, py) => py + 42 == 472 * 16), 1, 472 * 16 - 42);
+Expect(LandingSearch.Choose(y, 42, 2, false, 20, (_, _) => true, (_, _) => false), 1, y);
+Expect(LandingSearch.Choose(y, 42, 1, false, 20, (x, _) => x == 0, (_, _) => false), 0, y);
 Console.WriteLine($"{checks} landing checks passed");
 for (int mask = 0; mask < 8; ++mask)
 {

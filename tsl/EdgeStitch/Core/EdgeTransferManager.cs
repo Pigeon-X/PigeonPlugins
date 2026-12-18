@@ -27,10 +27,13 @@ public sealed class EdgeTransferManager
         public long IssuedAt, LastLandingAt;
         public volatile bool NativeComplete, SpawnProcessed, Landed, ClientArrived;
         public int LandingAttempts;
+        public bool? ArrivalEdgeEast;
     }
     sealed record MotionSample(Player Owner, ISocket Socket, Vector2 Velocity, long At);
     readonly ConcurrentDictionary<int, PendingTransfer> _pending = new();
     readonly ConcurrentDictionary<int, long> _cooldown = new();
+    sealed record ArrivalEdge(ServerContext World, ISocket Socket, bool East);
+    readonly ConcurrentDictionary<int, ArrivalEdge> _arrivalEdges = new();
     readonly ConcurrentDictionary<int, MotionSample> _motion = new();
     readonly ConcurrentDictionary<string, long> _lastWarn = new();
     public EdgeStitchConfig Config { get; set; } = new();
@@ -56,7 +59,16 @@ public sealed class EdgeTransferManager
             _motion.TryGetValue(who, out var previous);
             if (previous != null && (!ReferenceEquals(previous.Owner, player) || !ReferenceEquals(previous.Socket, socket))) previous = null;
             if (Math.Abs(player.velocity.X) > .01f) _motion[who] = new(player, socket, player.velocity, now);
-            if (_pending.ContainsKey(who) || (_cooldown.TryGetValue(who, out long until) && now < until)) continue;
+            if (_pending.ContainsKey(who)) continue;
+            // At zero inset, a stationary player still touches the arrival edge after cooldown.
+            // Re-arm only once the body has moved back inside the world.
+            if (_arrivalEdges.TryGetValue(who, out var edge))
+            {
+                if (ReferenceEquals(edge.World, server) && ReferenceEquals(edge.Socket, socket) &&
+                    SeamMotion.Touches(player.position.X, player.width, edge.East ? right : left, edge.East)) continue;
+                _arrivalEdges.TryRemove(who, out _);
+            }
+            if (_cooldown.TryGetValue(who, out long until) && now < until) continue;
             bool pushingEast = !Config.RequireOutwardVelocity || player.velocity.X > .01f || player.controlRight;
             bool pushingWest = !Config.RequireOutwardVelocity || player.velocity.X < -.01f || player.controlLeft;
             bool east;
@@ -82,7 +94,8 @@ public sealed class EdgeTransferManager
             var velocity = SeamMotion.Velocity(player.velocity, previous?.Velocity ?? player.velocity, east,
                 previous == null ? long.MaxValue : now - previous.At, east ? player.controlRight : player.controlLeft);
             var operation = new PendingTransfer { Source = server, Target = target, Owner = player, OwnerTS = ts, Socket = socket,
-                Position = destination, Velocity = velocity, IssuedAt = now };
+                Position = destination, Velocity = velocity, IssuedAt = now,
+                ArrivalEdgeEast = spot.Inset == 0 ? !east : null };
             if (!_pending.TryAdd(who, operation)) continue;
             try
             {
@@ -176,7 +189,9 @@ public sealed class EdgeTransferManager
         server.NetMessage.SendData(65, -1, -1, NetworkText.Empty, 0, player.whoAmI, p.Position.X, p.Position.Y, 6, 0, 0);
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
         server.NetMessage.SendData(13, -1, -1, NetworkText.Empty, who);
-        p.OwnerTS.LastNetPosition = player.position; p.Landed = true;
+        p.OwnerTS.LastNetPosition = player.position;
+        if (p.ArrivalEdgeEast is bool side) _arrivalEdges[who] = new(server, p.Socket, side);
+        p.Landed = true;
         if (Config.TransferLog) TShock.Log.Info($"[EdgeStitch][LAND] {player.name} {server.Name} " +
             $"xy={p.Position.X / 16:F2},{p.Position.Y / 16:F2} velocity={player.velocity.X:F2},{player.velocity.Y:F2} " +
             $"elapsed={now - p.IssuedAt}ms; client-confirmation=pending");
@@ -217,6 +232,7 @@ public sealed class EdgeTransferManager
     }
     public void ClearPlayer(int who)
     {
+        _arrivalEdges.TryRemove(who, out _);
         if (_pending.TryGetValue(who, out var p) && Owns(who, p, p.Target)) return;
         _pending.TryRemove(who, out _); _cooldown.TryRemove(who, out _); _motion.TryRemove(who, out _);
     }
@@ -235,7 +251,7 @@ public sealed class EdgeTransferManager
     }
     public List<string> Describe() => [
         "世界链: " + string.Join(" — ", Config.WorldChain),
-        $"启用={Config.Enabled} · 活动边界接触触发 · 对侧内缩{Math.Clamp(Config.LandingInsetTiles, 1, 2)}格 · 同Y/惯性保留",
+        $"启用={Config.Enabled} · 活动边界接触触发 · 对侧内缩{Math.Clamp(Config.LandingInsetTiles, 0, 1)}格 · 同Y/惯性保留",
         $"地面优先，上下各查 {Math.Clamp(Config.GroundSearchTiles, 10, 20)} 格，空中同高优先，全堵仍同高换乘",
         $"环形={Config.Loop} · 昼夜={Config.SyncClock} · 天气={Config.SyncWeather} · BOSS={Config.SyncProgress} · 困难转化={Config.SyncHardmode}",
         .. Config.WorldChain.Select(n => { var s = UnifiedServerCoordinator.Servers.FirstOrDefault(w => w.Name == n && w.IsRunning); return n + (s == null ? "：未运行" : $"：{s.Main.maxTilesX}×{s.Main.maxTilesY}"); })
@@ -248,7 +264,7 @@ public sealed class EdgeTransferManager
             && (Config.WorldChain.Count != 3 || !string.Equals(Config.WorldChain[1], Config.ReferenceWorld, StringComparison.OrdinalIgnoreCase)))
             warnings.Add("同步需要西、中、东三个世界，基准世界必须为世界链第二项。");
         if (Config.TriggerMarginTiles != 0) warnings.Add("本版固定接触触发，旧提前触发余量不再应用。");
-        if (Config.LandingInsetTiles is < 1 or > 2) warnings.Add("落点内缩限定为1–2格。");
+        if (Config.LandingInsetTiles is < 0 or > 1) warnings.Add("落点内缩限定为0–1格。");
         if (includeRuntime) foreach (var n in Config.WorldChain)
             if (!UnifiedServerCoordinator.Servers.Any(w => w.IsRunning && string.Equals(w.Name, n, StringComparison.OrdinalIgnoreCase))) warnings.Add(n + " 未运行。");
         return warnings;

@@ -9,8 +9,8 @@ public static class SeamMotion
     public static bool Touches(float positionX, int bodyWidth, int edgeTile, bool east) =>
         east ? positionX + bodyWidth >= edgeTile * 16f : positionX <= edgeTile * 16f;
     public static Vector2 Position(bool east, int targetEdgeTile, int bodyWidth, float sourceY, int insetTiles) =>
-        new(east ? (targetEdgeTile + Math.Clamp(insetTiles, 1, 2)) * 16f :
-            (targetEdgeTile - Math.Clamp(insetTiles, 1, 2)) * 16f - bodyWidth, sourceY);
+        new(east ? (targetEdgeTile + Math.Clamp(insetTiles, 0, 1)) * 16f :
+            (targetEdgeTile - Math.Clamp(insetTiles, 0, 1)) * 16f - bodyWidth, sourceY);
     public static Vector2 Velocity(Vector2 now, Vector2 previous, bool east, long ageMs, bool pushing)
     {
         if (!float.IsFinite(now.X) || !float.IsFinite(now.Y)) return Vector2.Zero;
