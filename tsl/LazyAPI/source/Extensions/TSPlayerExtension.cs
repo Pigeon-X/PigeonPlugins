@@ -34,7 +34,11 @@ public static class TSPlayerExtension
             .ToDictionary(p => p.Key, p => p.Value.GetStatus(Player.TPlayer));
     }
 
-    public static bool ProgressComplete(this TSPlayer Player, IEnumerable<string> names)
+    public static bool ProgressComplete(this TSPlayer Player, IEnumerable<string> names) =>
+        Player.ProgressComplete(names, null);
+
+    // Context-specific unlocks must not modify other users of world predicates.
+    public static bool ProgressComplete(this TSPlayer Player, IEnumerable<string> names, Func<int, string, bool?>? shared)
     {
         var player = Player.TPlayer;
         var world = GameProgress.ResolveWorld(player);
@@ -50,7 +54,10 @@ public static class TSPlayerExtension
 
                 if (GameProgress.DefaultProgressNames.TryGetValue(key, out var pm))
                 {
-                    if (GameProgress.TryGetStatus(pm, world, player, out bool status))
+                    bool? value = world == null ? null : shared?.Invoke(Player.Index, key);
+                    if (value.HasValue)
+                        orResult |= negate ? !value.Value : value.Value;
+                    else if (GameProgress.TryGetStatus(pm, world, player, out bool status))
                         orResult |= negate ? !status : status;
                 }
             }

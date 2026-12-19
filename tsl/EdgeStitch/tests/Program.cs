@@ -62,3 +62,78 @@ foreach (var (world, x, side) in new[] {
     if (Continent.OppositeOcean(world, x * 16, 8400) != side)
         throw new Exception($"Wrong ocean {world} {x}");
 Console.WriteLine("11 ocean checks passed");
+
+int survivalChecks = 0;
+void Require(bool ok, string description)
+{
+    if (!ok) throw new Exception(description);
+    survivalChecks++;
+}
+foreach (bool split in new[] { false, true })
+foreach (int world in new[] { -1, 0, 1, 2, 3 })
+{
+    var rules = new SurvivalPolicy(split);
+    bool member = world is >= 0 and <= 2;
+    bool protectedMiddle = split && world == 1;
+    Require(rules.AllowConversion(world) == (member && !protectedMiddle), "hardmode propagation");
+    Require(rules.NativeProgress(world, 1UL << 16) == (member && !protectedMiddle ? 1UL << 16 : 0), "moon lord isolation");
+    Require(rules.NativeProgress(world, 1UL << 3) == (member ? 1UL << 3 : 0), "slime king isolation");
+    Require(rules.NativeProgress(world, 1UL << 36) == 0, "wall milestone must not be written to native flags");
+    Require(!rules.BlockBoss(world, 113), "wall of flesh must stay available");
+    foreach (var boss in new[] { 125, 134, 262, 370, 398, 517, 636, 657 })
+        Require(rules.BlockBoss(world, boss) == protectedMiddle, $"boss {boss} in {world}");
+}
+foreach (bool cancelled in new[] { true, false })
+foreach (bool ssc in new[] { true, false })
+foreach (bool observed in new[] { true, false })
+    Require(LandingSearch.SpawnAccepted(cancelled, ssc, observed) ==
+        (!cancelled || (ssc && observed)), "only an actual SSC spawn can consume the confirmation");
+var empty = SurvivalPolicy.Query(1UL << 1);
+Require(empty.Bosses.Length == 0 && empty.Events.Length == 0, "shared native downedBoss2 is ambiguous");
+var selected = SurvivalPolicy.Query((1UL << 16) | (1UL << 34) | (1UL << 36) | (1UL << 19));
+Require(selected.Bosses.Order().SequenceEqual(new[] { 13, 113, 398 }), "query keeps opposite evil boss distinct");
+Require(selected.Events.SequenceEqual(new[] { 8 }), "query only reports completed events");
+var completed = SurvivalPolicy.Query(ulong.MaxValue);
+Require(completed.Bosses.Distinct().Count() == 18 && completed.Events.Distinct().Count() == 6, "all plan display rows");
+var path = Path.Combine(Path.GetTempPath(), $"edge-{Guid.NewGuid():N}.json");
+try
+{
+    foreach (string mode in new[] { "兼容", "独立世界", "统一生存", "分区生存", "错误模式" })
+    {
+        string config = """{"世界链":["西","中","东"],"同步天气":true, "生存模式":"MODE"}""".Replace("MODE", mode);
+        File.WriteAllText(path, config);
+        try
+        {
+            var c = EdgeStitch.Config.EdgeStitchConfig.Load(path);
+            Require(mode != "错误模式", "unknown mode accepted");
+            Require(c.SyncProgress == (mode is "统一生存" or "分区生存"), "preset controls world progress");
+            Require(c.SyncWeather == (mode != "独立世界"), "independent disables weather");
+            Require(c.Split == (mode == "分区生存"), "split is opt-in");
+        }
+        catch (InvalidDataException) when (mode == "错误模式") { Require(File.ReadAllText(path) == config, "invalid config retained"); }
+    }
+}
+finally { File.Delete(path); }
+var seasonDir = Directory.CreateTempSubdirectory("edge-ledger-");
+try
+{
+    Guid west = Guid.NewGuid(), middle = Guid.NewGuid(), east = Guid.NewGuid();
+    var season = new SeasonProgress(seasonDir.FullName, [west, middle, east]);
+    Require(season.Flags == 0, "new worlds have no boss record");
+    season.Add(1UL << SurvivalPolicy.Wall);
+    season.Add(1UL << 16);
+    season.Add(1UL << SurvivalPolicy.Wall);
+    Require(new SeasonProgress(seasonDir.FullName, [west, middle, east]).Flags == ((1UL << 36) | (1UL << 16)), "repeated wall kill and restart");
+    Directory.CreateDirectory(Directory.GetFiles(seasonDir.FullName, "*.flags").Single() + ".new");
+    try { season.Add(1UL << 10); throw new Exception("write failure missing"); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Require((season.Flags & (1UL << 10)) == 0, "failed writes cannot unlock query or bag");
+    }
+    Require(new SeasonProgress(seasonDir.FullName, [west, Guid.NewGuid(), east]).Flags == 0, "new map does not inherit milestones");
+    Require(new SeasonProgress(seasonDir.FullName, [east, middle, west]).Flags == 0, "order matters");
+    try { _ = new SeasonProgress(seasonDir.FullName, [west, west, east]); throw new Exception("duplicate map identity"); }
+    catch (InvalidDataException) { survivalChecks++; }
+}
+finally { seasonDir.Delete(true); }
+Console.WriteLine($"{survivalChecks} survival checks passed");

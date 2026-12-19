@@ -2,7 +2,7 @@
   <Import Project="../LazyAPI/LazyAPI.props" />
   <PropertyGroup>
     <AssemblyName>ProgressBag</AssemblyName>
-    <Version>1.0.1.8</Version>
+    <Version>1.0.1.9</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>

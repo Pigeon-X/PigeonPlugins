@@ -2,9 +2,13 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Core/SurvivalPolicy.cs" Link="SurvivalPolicy.cs"/>
+    <Compile Include="../Config/EdgeStitchConfig.cs" Link="EdgeStitchConfig.cs"/>
+    <Compile Include="../Core/SeasonProgress.cs" Link="SeasonProgress.cs"/>
     <Compile Include="../Core/ClockPolicy.cs" Link="ClockPolicy.cs"/>
     <Compile Include="../Core/Continent.cs" Link="Continent.cs"/>
     <Compile Include="../Core/LandingSearch.cs" Link="LandingSearch.cs"/>

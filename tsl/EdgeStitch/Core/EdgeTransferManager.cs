@@ -17,6 +17,7 @@ namespace EdgeStitch.Core;
 public sealed class EdgeTransferManager
 {
     const float TilePx = 16;
+    sealed class SpawnObservation { public volatile bool Completed; }
     sealed class PendingTransfer
     {
         public ServerContext Source = null!, Target = null!;
@@ -27,6 +28,7 @@ public sealed class EdgeTransferManager
         public long IssuedAt, LastLandingAt;
         public volatile bool NativeComplete, SpawnProcessed, Landed, ClientArrived;
         public int LandingAttempts;
+        public volatile SpawnObservation? Spawn;
         public bool? ArrivalEdgeEast;
         public Func<ServerContext, TSPlayer, Vector2?>? Resolve;
         public Action<TSPlayer>? Arrived;
@@ -47,6 +49,10 @@ public sealed class EdgeTransferManager
         _stopped = true;
         _pending.Clear();
     }
+
+    internal bool HasManagedPassage(int who, ServerContext source, ServerContext target) =>
+        _pending.TryGetValue(who, out var op) && !op.NativeComplete && op.Resolve != null &&
+        ReferenceEquals(op.Source, source) && ReferenceEquals(op.Target, target) && Owns(who, op, source);
 
     internal bool Travel(TSPlayer ts, ServerContext target, Func<ServerContext, TSPlayer, Vector2?> resolve,
         Action<TSPlayer>? arrived, int style)
@@ -178,12 +184,30 @@ public sealed class EdgeTransferManager
         if (!_pending.TryGetValue(args.Who, out var p) || p.Target != args.Server) return;
         if (args.Packet.Context != PlayerSpawnContext.SpawningIntoWorld || !Owns(args.Who, p, args.Server))
         { Remove(args.Who, p); return; }
+        p.Spawn = new SpawnObservation();
         args.PacketProcessed += (in ReceivePacketEvent<SpawnPlayer> done, PacketHandleMode mode) => OnSpawnProcessed(p, in done, mode);
     }
+    // TShock can consume the spawn packet after performing an SSC spawn itself.
+    // Observe only the matching packet, never the earlier native transfer or a respawn.
+    internal void ObserveSpawn(On.Terraria.Player.orig_Spawn orig, Player player, UnifiedServerProcess.RootContext root, PlayerSpawnContext context)
+    {
+        int who = player.whoAmI;
+        SpawnObservation? observation = null;
+        if (context == PlayerSpawnContext.SpawningIntoWorld && root is ServerContext server &&
+            _pending.TryGetValue(who, out var p) && ReferenceEquals(p.Owner, player) &&
+            ReferenceEquals(p.Target, server) && server.Main.ServerSideCharacter)
+            observation = p.Spawn;
+        orig(player, root, context);
+        if (observation != null) observation.Completed = true;
+    }
+
     void OnSpawnProcessed(PendingTransfer p, in ReceivePacketEvent<SpawnPlayer> args, PacketHandleMode mode)
     {
         if (!IsCurrent(args.Who, p)) return;
-        if (mode == PacketHandleMode.Cancel || !Owns(args.Who, p, args.Server)) { Remove(args.Who, p); return; }
+        var observation = p.Spawn;
+        p.Spawn = null;
+        if (!LandingSearch.SpawnAccepted(mode == PacketHandleMode.Cancel, args.Server.Main.ServerSideCharacter,
+            observation?.Completed == true) || !Owns(args.Who, p, args.Server)) { Remove(args.Who, p); return; }
         // Duplicate spawn acknowledgements must not rewind a player who is already moving.
         p.SpawnProcessed = true;
     }

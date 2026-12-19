@@ -2,7 +2,7 @@
   <Import Project="UtslReferences.props" />
   <PropertyGroup>
     <AssemblyName>LazyAPI</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>

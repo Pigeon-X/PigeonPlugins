@@ -18,11 +18,50 @@ internal sealed class WorldSync
     private readonly Dictionary<ServerContext, long> lastReport = [];
     private ulong progress;
     private bool hard;
+    private SeasonProgress? season;
+    private readonly HashSet<Guid> pendingWall = [];
+    private const ulong WallBit = 1UL << SurvivalPolicy.Wall;
+
+    public bool Ready(ServerContext server)
+    {
+        lock (gate) return season != null && SameWorlds() && members.Contains(server);
+    }
+
+    public void WallDefeated(ServerContext server)
+    {
+        lock (gate)
+        {
+            pendingWall.Add(server.Main.ActiveWorldFileData.UniqueId);
+            if (season == null || !SameWorlds() || !members.Contains(server)) return;
+            try { RecordWall(); }
+            catch (IOException ex) { TShockAPI.TShock.Log.Error("[EdgeStitch] 肉山首杀待重试 " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { TShockAPI.TShock.Log.Error("[EdgeStitch] 无法保存肉山首杀 " + ex.Message); }
+        }
+    }
+
+    private void RecordWall()
+    {
+        season!.Add(WallBit);
+        progress |= WallBit;
+        hard = true;
+        pendingWall.Clear();
+    }
     private Snapshot? reference;
     private long nextConversion;
 
     private sealed record Snapshot(long Stamp, bool Day, double Time, int Moon,
         bool Raining, int RainTime, float Rain, float Wind, float TargetWind, int Clouds);
+
+    public (int[] Bosses, int[] Events)? Report(ServerContext world)
+    {
+        ulong flags;
+        lock (gate)
+        {
+            if (season == null || !members.Contains(world) || !SameWorlds()) return null;
+            flags = progress;
+        }
+        return SurvivalPolicy.Query(flags);
+    }
 
     public bool HasProgress(ServerContext world, EdgeStitchConfig cfg, int bit)
     {
@@ -49,16 +88,28 @@ internal sealed class WorldSync
             if (!ReferenceEquals(current, cfg) || !chain.SequenceEqual(members)
                 || !SameWorlds())
             {
+                season = null;
+                current = null;
+                var ledger = cfg.Survival ? new SeasonProgress(
+                    Path.Combine(TShockAPI.TShock.SavePath, "EdgeStitch", "progress"),
+                    chain.Select(s => s.Main.ActiveWorldFileData.UniqueId).ToArray()) : null;
+                if (cfg.Split && chain[1].Main.hardMode)
+                    throw new InvalidDataException("分区生存中图已困难化。请离线恢复或换图，不能通过清空标志回退。");
+                season = ledger;
                 current = cfg;
                 members = chain;
                 providers = chain.Select(s => (object)s.WorldDataProvider).ToArray();
                 lastReport.Clear();
-                progress = 0;
+                progress = season?.Flags ?? 0;
                 reference = null;
-                hard = false;
+                hard = (progress & WallBit) != 0;
                 nextConversion = 0;
-                TShockAPI.TShock.Log.Info($"[EdgeStitch] 三图同步就绪，基准={cfg.ReferenceWorld}，昼夜={cfg.SyncClock}，天气={cfg.SyncWeather}，击败={cfg.SyncProgress}，困难转化={cfg.SyncHardmode}。");
+                TShockAPI.TShock.Log.Info($"[EdgeStitch] 三图同步就绪，模式={cfg.Mode}，基准={cfg.ReferenceWorld}，昼夜={cfg.SyncClock}，天气={cfg.SyncWeather}，击败={cfg.SyncProgress}，困难转化={cfg.SyncHardmode}。");
             }
+            int index = Array.IndexOf(chain, server);
+            var policy = new SurvivalPolicy(cfg.Split);
+            if (season != null && pendingWall.Count > 0 &&
+                chain.Any(s => pendingWall.Contains(s.Main.ActiveWorldFileData.UniqueId))) RecordWall();
             var main = server.Main;
             var source = chain[ClockPolicy.Source(chain[0].ActivePlayerCount, chain[1].ActivePlayerCount, chain[2].ActivePlayerCount)];
             if (ReferenceEquals(server, source))
@@ -68,21 +119,29 @@ internal sealed class WorldSync
             if (cfg.SyncProgress)
             {
                 local = ReadProgress(server);
-                progress |= local;
+                ulong next = progress | policy.NativeProgress(index, local);
+                if (cfg.Survival && !policy.Protected(index) && main.hardMode) next |= WallBit;
                 // Both bosses share downedBoss2. Their individual bag criteria use the bestiary.
                 if (server.NPC.downedBoss2)
                 {
-                    if ((progress & (1UL << 34)) == 0 && LazyAPI.Utility.GameProgress.InBestiaryDB(server, Terraria.ID.NPCID.EaterofWorldsHead)) progress |= 1UL << 34;
-                    if ((progress & (1UL << 35)) == 0 && LazyAPI.Utility.GameProgress.InBestiaryDB(server, Terraria.ID.NPCID.BrainofCthulhu)) progress |= 1UL << 35;
+                    if ((progress & (1UL << 34)) == 0 && LazyAPI.Utility.GameProgress.InBestiaryDB(server, Terraria.ID.NPCID.EaterofWorldsHead)) next |= 1UL << 34;
+                    if ((progress & (1UL << 35)) == 0 && LazyAPI.Utility.GameProgress.InBestiaryDB(server, Terraria.ID.NPCID.BrainofCthulhu)) next |= 1UL << 35;
                 }
+                // PGameAPI records a completed eclipse on the first Mothron kill.
+                if (season != null && !policy.Protected(index) && (next & (1UL << SurvivalPolicy.Eclipse)) == 0
+                    && server.ContentSamples.NpcPersistentIdsByNetIds.TryGetValue(477, out var mothron)
+                    && main.BestiaryTracker?.Kills?.GetKillCount(mothron) > 0)
+                    next |= 1UL << SurvivalPolicy.Eclipse;
+                season?.Add(next);
+                progress = next;
             }
             shared = progress;
             // Native WorldGen marks hardMode before its terrain worker finishes. Wait until
             // all conversions have completed before starting the next world on its own tick.
             if (cfg.SyncHardmode && !WorldGen.TransformingWorld)
             {
-                hard |= main.hardMode;
-                if (hard && !main.hardMode && now >= nextConversion)
+                hard |= policy.AllowConversion(index) && main.hardMode;
+                if (hard && policy.AllowConversion(index) && !main.hardMode && now >= nextConversion)
                 {
                     nextConversion = now + 5000;
                     convert = true;
@@ -118,7 +177,7 @@ internal sealed class WorldSync
                 m.numClouds = snapshot.Clouds;
             }
         }
-        if (cfg.SyncProgress) changed |= ApplyProgress(server, shared & ~local & ((1UL << 34) - 1));
+        if (cfg.SyncProgress) changed |= ApplyProgress(server, new SurvivalPolicy(cfg.Split).NativeProgress(cfg.Index(server.Name), shared & ~local));
         lock (gate)
         {
             bool periodic = snapshot != null && (cfg.SyncClock || cfg.SyncWeather)

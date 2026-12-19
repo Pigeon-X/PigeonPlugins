@@ -2,6 +2,9 @@ namespace EdgeStitch.Core;
 
 internal static class LandingSearch
 {
+    internal static bool SpawnAccepted(bool cancelled, bool ssc, bool spawnObserved) =>
+        !cancelled || (ssc && spawnObserved);
+
     // First controls can already include travel and gravity. Never accept a stale
     // position from the opposite edge, and never move the player to get an ACK.
     public static bool ArrivalMatches(float dx, float dy, float speed, long elapsedMs)

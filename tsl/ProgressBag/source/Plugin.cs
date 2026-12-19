@@ -6,7 +6,7 @@ using TShockAPI;
 
 namespace ProgressBag;
 
-[PluginMetadata("ProgressBag", "1.0.1.8", "少司命", "进度礼包")]
+[PluginMetadata("ProgressBag", "1.0.1.9", "少司命", "进度礼包")]
 public class Plugin : LazyPlugin
 {
     public override string Author => "少司命";
@@ -14,7 +14,7 @@ public class Plugin : LazyPlugin
     public override string Description => GetString("进度礼包");
 
     public override string Name => System.Reflection.Assembly.GetExecutingAssembly().GetName().Name!;
-    public override Version Version => new Version(1, 0, 1, 8);
+    public override Version Version => new Version(1, 0, 1, 9);
 
     public override void Initialize()
     {
@@ -40,7 +40,8 @@ public class Plugin : LazyPlugin
     private async ValueTask<bool> ReceiveBagAsync(TSPlayer Player, Bag bag, Func<bool> current, bool msg = true)
     {
         if (!Player.RealPlayer || !Player.Active || Player.GetCurrentServer() is not { } world) return false;
-        if (!Player.ProgressComplete(bag.Limit))
+        var shared = AppDomain.CurrentDomain.GetData("Pigeon.EdgeStitch.BagProgress.v1") as Func<int, string, bool?>;
+        if ((shared != null && shared(Player.Index, "") != true) || !Player.ProgressComplete(bag.Limit, shared))
         {
             if (msg)
             {
@@ -127,13 +128,13 @@ public class Plugin : LazyPlugin
         }
         void ShowBag(List<string> line)
         {
-            if (!PaginationTools.TryParsePageNumber(args.Parameters, 1, args.Player, out var pageNumber))
+            if (!PaginationTools.TryParsePageNumber(args.Parameters, 1, player, out var pageNumber))
             {
                 return;
             }
 
             PaginationTools.SendPage(
-                    args.Player,
+                    player,
                     pageNumber,
                     line,
                     new PaginationTools.Settings
@@ -146,15 +147,15 @@ public class Plugin : LazyPlugin
         }
         if (args.Parameters.Count > 0 && args.Parameters[0].ToLower() == "help")
         {
-            args.Player.SendInfoMessage(GetString("/bag list"));
-            args.Player.SendInfoMessage(GetString("/bag rall"));
-            args.Player.SendInfoMessage(GetString("/bag r <礼包名称>"));
+            player.SendInfoMessage(GetString("/bag list"));
+            player.SendInfoMessage(GetString("/bag rall"));
+            player.SendInfoMessage(GetString("/bag r <礼包名称>"));
 
-            args.Player.SendInfoMessage(GetString("/bag reset"));
+            player.SendInfoMessage(GetString("/bag reset"));
         }
         else if (args.Parameters.Count >= 1 && args.Parameters[0] == "list")
         {
-            var lines = Config.Instance.Bag.Select(b => b.Receive.Contains(args.Player.Name) ?
+            var lines = Config.Instance.Bag.Select(b => b.Receive.Contains(player.Name) ?
                 GetString("[{0}] => {1}", b.Name, GetString("已领取").Color(TShockAPI.Utils.GreenHighlight)) :
                 GetString("[{0}] => {1}", b.Name, GetString("未领取").Color(TShockAPI.Utils.BoldHighlight))
             ).ToList();
@@ -162,13 +163,13 @@ public class Plugin : LazyPlugin
         }
         else if (args.Parameters.Count == 1 && args.Parameters[0] == "reset")
         {
-            if (!args.Player.HasPermission("bag.admin"))
+            if (!player.HasPermission("bag.admin"))
             {
-                args.Player.SendErrorMessage(GetString("没有足够权限执行此命令"));
+                player.SendErrorMessage(GetString("没有足够权限执行此命令"));
                 return;
             }
             Config.Instance.Reset();
-            args.Player.SendSuccessMessage(GetString("礼包领取重置成功!"));
+            player.SendSuccessMessage(GetString("礼包领取重置成功!"));
         }
         else if (args.Parameters.Count == 1 && args.Parameters[0] == "rall")
         {
@@ -184,11 +185,11 @@ public class Plugin : LazyPlugin
                     return;
                 }
             }
-            args.Player.SendErrorMessage(GetString("没有此礼包"));
+            player.SendErrorMessage(GetString("没有此礼包"));
         }
         else
         {
-            args.Player.SendInfoMessage(GetString("输入/bag help"));
+            player.SendInfoMessage(GetString("输入/bag help"));
         }
 
     }

@@ -91,6 +91,25 @@ Check("bag blocked in city", !plugin.ReceiveBag(ts, bag, false) && ts.Awards == 
 Route(survival);
 Check("bag allowed in survival", plugin.ReceiveBag(ts, bag, false) && ts.Awards == 1);
 Check("bag no double grant", !plugin.ReceiveBag(ts, bag, false) && ts.Awards == 1);
+const string bagKey = "Pigeon.EdgeStitch.BagProgress.v1";
+var late = ProgressBag.Config.Instance.Bag.First(b => b.Limit.SequenceEqual(["月总"]));
+var wall = ProgressBag.Config.Instance.Bag.First(b => b.Limit.SequenceEqual(["血肉墙"]));
+Route(city);
+AppDomain.CurrentDomain.SetData(bagKey, (Func<int, string, bool?>)((_, key) => key switch
+{
+    "" or "月总" or "血肉墙" => true,
+    _ => null
+}));
+Check("shared bag without converting current map", plugin.ReceiveBag(ts, wall, false) && !city.Main.hardMode);
+Check("shared late boss without native flags", plugin.ReceiveBag(ts, late, false) && !city.NPC.downedMoonlord);
+Check("ordinary predicates remain local", !ts.ProgressComplete(["血肉墙"]) && !ts.ProgressComplete(["月总"]));
+Route(survival);
+Check("cross-map claim not repeated", !plugin.ReceiveBag(ts, late, false) && ts.Awards == 3);
+var biomeBag = ProgressBag.Config.Instance.Bag.First(b => b.Limit.SequenceEqual(["丛林"]));
+AppDomain.CurrentDomain.SetData(bagKey, (Func<int, string, bool?>)((_, _) => false));
+Check("outside chain cannot claim", !plugin.ReceiveBag(ts, biomeBag, false));
+AppDomain.CurrentDomain.SetData(bagKey, null);
+Check("independent conditions after detach", plugin.ReceiveBag(ts, biomeBag, false));
 await plugin.ShutdownAsync();
 await plugin.DisposeAsync();
 GeneralHooks.OnReloadEvent(ts);

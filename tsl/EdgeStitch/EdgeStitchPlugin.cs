@@ -22,11 +22,12 @@ namespace EdgeStitch;
 ///   - UnifiedServerCoordinator.TransferPlayerToServer(byte plr, ServerContext to)
 ///     （plr 是客户端索引；必须在源世界的 update 线程上调用）
 /// </summary>
-[PluginMetadata("EdgeStitch", "1.5.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
+[PluginMetadata("EdgeStitch", "1.6.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
 public sealed class EdgeStitchPlugin : BasePlugin
 {
     private readonly EdgeTransferManager _manager = new();
     private readonly WorldSync _sync = new();
+    private SurvivalHooks? _survival;
     private SharedUnlocks? _unlocks;
     private SyncPulse? _pulse;
     private string _configPath = "";
@@ -52,7 +53,8 @@ public sealed class EdgeStitchPlugin : BasePlugin
         // TShock validates held item and permissions at Low before this handler.
         NetPacketHandler.Register<TeleportationPotion>(WorldTravel.OnItem, HandlerPriority.Lower);
 
-        _unlocks = new SharedUnlocks(_sync, _manager);
+        if (_manager.Config.Survival) _survival = new SurvivalHooks(_sync, _manager);
+        else _unlocks = new SharedUnlocks(_sync, _manager);
         _pulse = new SyncPulse(_manager, _sync);
         UnifierApi.EventHub.Game.PostUpdate.Register(OnPostUpdate, HandlerPriority.Normal);
         UnifierApi.EventHub.Coordinator.PostServerTransfer.Register(OnPostServerTransfer, HandlerPriority.VeryHigh);
@@ -79,6 +81,7 @@ public sealed class EdgeStitchPlugin : BasePlugin
             if (ReferenceEquals(WorldTravel.Current, _manager)) WorldTravel.Current = null;
             _manager.Stop();
             _pulse?.Dispose();
+            _survival?.Dispose();
             _unlocks?.Dispose();
             UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnPostServerTransfer);
             UnifierApi.EventHub.Netplay.LeaveEvent.UnRegister(OnServerLeave);
@@ -119,7 +122,8 @@ public sealed class EdgeStitchPlugin : BasePlugin
         {
             case "reload":
                 if (!admin) { Reply(args, "[EdgeStitch] 没有权限。"); return; }
-                _manager.Config = EdgeStitchConfig.Load(_configPath);
+                try { _manager.Config = EdgeStitchConfig.Load(_configPath, _manager.Config); }
+                catch (InvalidDataException ex) { Reply(args, "[EdgeStitch] " + ex.Message); break; }
                 Reply(args, $"[EdgeStitch] 已重载配置（{string.Join(" — ", _manager.Config.WorldChain)}）");
                 List<string> warns = _manager.Validate();
                 if (warns.Count == 0) { Reply(args, "[EdgeStitch] 自检通过"); }
@@ -128,6 +132,7 @@ public sealed class EdgeStitchPlugin : BasePlugin
             case "on":
             case "off":
                 if (!admin) { Reply(args, "[EdgeStitch] 没有权限。"); return; }
+                if (sub == "off" && _manager.Config.Survival) { Reply(args, "生存服的进度与准入保护不能在线停用，请停服调整模式。"); break; }
                 _manager.Config.Enabled = sub == "on";
                 TrySave(args);
                 Reply(args, $"[EdgeStitch] 换乘已{(sub == "on" ? "开启" : "关闭")}");
@@ -140,6 +145,7 @@ public sealed class EdgeStitchPlugin : BasePlugin
                 break;
             case "status":
             default:
+                Reply(args, "[EdgeStitch] 生存模式 " + _manager.Config.Mode);
                 foreach (string line in _manager.Describe()) { Reply(args, "[EdgeStitch] " + line); }
                 break;
         }

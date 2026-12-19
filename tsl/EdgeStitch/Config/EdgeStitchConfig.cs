@@ -59,6 +59,14 @@ public sealed class EdgeStitchConfig
     [JsonPropertyName("切片间距_格")]
     public int SliceDeltaTiles { get; set; }
 
+    [JsonPropertyName("生存模式")]
+    public string Mode { get; set; } = "兼容";
+
+    [JsonIgnore] public bool Split => Mode == "分区生存";
+    [JsonIgnore] public bool Survival => Split || Mode == "统一生存";
+
+    internal int Index(string name) => WorldChain.FindIndex(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+
     // World sync is opt-in. The named middle world is preferred while active.
     [JsonPropertyName("昼夜天气基准世界")]
     public string ReferenceWorld { get; set; } = "";
@@ -116,7 +124,7 @@ public sealed class EdgeStitchConfig
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static EdgeStitchConfig Load(string path)
+    public static EdgeStitchConfig Load(string path, EdgeStitchConfig? running = null)
     {
         // 插件的配置目录不一定预先存在，先确保建好
         string? directory = Path.GetDirectoryName(path);
@@ -130,15 +138,30 @@ public sealed class EdgeStitchConfig
         {
             try
             {
-                config = JsonSerializer.Deserialize<EdgeStitchConfig>(File.ReadAllText(path), JsonOptions) ?? new EdgeStitchConfig();
+                config = JsonSerializer.Deserialize<EdgeStitchConfig>(File.ReadAllText(path), JsonOptions) ?? throw new InvalidDataException("配置不可为空。");
             }
-            catch (Exception ex)
+            catch (JsonException ex)
             {
-                TShockAPI.TShock.Log.Error($"[EdgeStitch] 配置解析失败，使用默认值: {ex.Message}");
-                config = new EdgeStitchConfig();
+                throw new InvalidDataException("接缝配置解析失败，已保留原文件。", ex);
             }
         }
 
+        if (config.WorldChain == null || config.WorldChain.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException("世界链含空名称。");
+        if (config.Survival)
+        {
+            if (!config.Enabled || config.WorldChain.Count != 3 || config.WorldChain.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
+                throw new InvalidDataException("生存模式需要启用接缝并指定互不重复的西、中、东三图。");
+            config.ReferenceWorld = config.WorldChain[1];
+            config.SyncClock = config.SyncWeather = config.SyncProgress = config.SyncHardmode = true;
+        }
+        else if (config.Mode == "独立世界")
+            config.SyncClock = config.SyncWeather = config.SyncProgress = config.SyncHardmode = false;
+        else if (config.Mode != "兼容")
+            throw new InvalidDataException("生存模式只支持兼容、独立世界、统一生存、分区生存。");
+        if (running != null && (running.Mode != config.Mode ||
+            (running.Survival && !running.WorldChain.SequenceEqual(config.WorldChain, StringComparer.OrdinalIgnoreCase))))
+            throw new InvalidDataException("请停服核对地图和进度后再切换生存模式或更换世界链。");
         if (config.WorldChain.Count == 0)
         {
             config.WorldChain = ["West", "Dev", "East"];
