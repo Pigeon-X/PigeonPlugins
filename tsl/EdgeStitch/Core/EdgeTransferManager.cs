@@ -29,7 +29,8 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
         public volatile bool NativeComplete, SpawnProcessed, Landed, ClientArrived;
         public int LandingAttempts;
         public volatile SpawnObservation? Spawn;
-        public bool? ArrivalEdgeEast;
+        public bool? ArrivalEdgeEast, SourceEdgeEast;
+        public string? EdgeDenial;
         public Func<ServerContext, TSPlayer, Vector2?>? Resolve;
         public Action<TSPlayer>? Arrived;
         public Action? Failed;
@@ -42,7 +43,7 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
     sealed record MotionSample(Player Owner, ISocket Socket, Vector2 Velocity, long At);
     readonly ConcurrentDictionary<int, PendingTransfer> _pending = new();
     readonly ConcurrentDictionary<int, long> _cooldown = new();
-    sealed record ArrivalEdge(ServerContext World, ISocket Socket, bool East);
+    sealed record ArrivalEdge(ServerContext World, ISocket Socket, bool East, bool Denied = false);
     readonly ConcurrentDictionary<int, ArrivalEdge> _arrivalEdges = new();
     readonly ConcurrentDictionary<int, MotionSample> _motion = new();
     readonly ConcurrentDictionary<string, long> _lastWarn = new();
@@ -53,6 +54,7 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
     {
         _stopped = true;
         _pending.Clear();
+        _residents.Clear();
     }
 
     internal bool HasManagedPassage(int who, ServerContext source, ServerContext target) =>
@@ -68,6 +70,11 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
             !source.Dispatcher.CheckAccess() || (uint)who >= Main.maxPlayers ||
             source.Main.maxTilesX != target.Main.maxTilesX || source.Main.maxTilesY != target.Main.maxTilesY)
             return false;
+        if (Config.RequireRpgAdmission && source != target && Denial(ts, target) is string reason)
+        {
+            ts.SendInfoMessage(reason);
+            return false;
+        }
         var op = new PendingTransfer {
             Source = source, Target = target, Owner = ts.TPlayer, OwnerTS = ts,
             Socket = UnifiedServerCoordinator.globalClients[who].Socket,
@@ -83,14 +90,20 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
                 return true;
             }
             UnifiedServerCoordinator.TransferPlayerToServer((byte)who, target, ignoreChecks: false);
-            if (!Owns(who, op, target) || !op.NativeComplete) { Remove(who, op); return false; }
+            if (!Owns(who, op, target) || !op.NativeComplete)
+            {
+                if (RecoverPublished(who, op)) return true;
+                Remove(who, op);
+                return false;
+            }
             _cooldown[who] = op.IssuedAt + 500;
             return true;
         }
         catch (Exception ex)
         {
-            Remove(who, op);
             Warn("travel", $"跨图请求失败：{ex.Message}");
+            if (RecoverPublished(who, op)) return true;
+            Remove(who, op);
             return false;
         }
     }
@@ -118,12 +131,16 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
             if (previous != null && (!ReferenceEquals(previous.Owner, player) || !ReferenceEquals(previous.Socket, socket))) previous = null;
             if (Math.Abs(player.velocity.X) > .01f) _motion[who] = new(player, socket, player.velocity, now);
             if (_pending.ContainsKey(who)) continue;
+            if (Config.RequireRpgAdmission && index is 0 or 2 && !CheckResidence(server, ts, socket, now)) continue;
             // At zero inset, a stationary player still touches the arrival edge after cooldown.
             // Re-arm only once the body has moved back inside the world.
             if (_arrivalEdges.TryGetValue(who, out var edge))
             {
+                int line = edge.East ? right : left;
                 if (ReferenceEquals(edge.World, server) && ReferenceEquals(edge.Socket, socket) &&
-                    SeamMotion.Touches(player.position.X, player.width, edge.East ? right : left, edge.East)) continue;
+                    (edge.Denied ? AdmissionPolicy.HoldEdge(edge.East, line, player.position.X, player.width,
+                        edge.East ? player.controlRight : player.controlLeft) :
+                    SeamMotion.Touches(player.position.X, player.width, line, edge.East))) continue;
                 _arrivalEdges.TryRemove(who, out _);
             }
             if (_cooldown.TryGetValue(who, out long until) && now < until) continue;
@@ -133,7 +150,18 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
             if (pushingEast && SeamMotion.Touches(player.position.X, player.width, right, true)) east = true;
             else if (pushingWest && SeamMotion.Touches(player.position.X, player.width, left, false)) east = false;
             else continue;
-            ServerContext? target = ResolveNeighbor(index + (east ? 1 : -1));
+            int neighbor = index + (east ? 1 : -1);
+            ServerContext? target = ResolveNeighbor(neighbor);
+            if (Config.RequireRpgAdmission && (Config.Loop || neighbor is >= 0 and <= 2))
+            {
+                string? refusal = target == null || target.Main.maxTilesX != server.Main.maxTilesX ||
+                    target.Main.maxTilesY != server.Main.maxTilesY ? "目标地图尚未就绪。" : Denial(ts, target);
+                if (refusal != null)
+                {
+                    RejectEdge(server, ts, socket, east, left, right, refusal);
+                    continue;
+                }
+            }
             if (target == null || ReferenceEquals(target, server)) continue;
             if (target.Main.maxTilesX != server.Main.maxTilesX || target.Main.maxTilesY != server.Main.maxTilesY)
             { Warn(server.Name + "->" + target.Name, "世界尺寸不同，已拒绝接缝换乘。"); continue; }
@@ -152,19 +180,30 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
             var velocity = SeamMotion.Velocity(player.velocity, previous?.Velocity ?? player.velocity, east,
                 previous == null ? long.MaxValue : now - previous.At, east ? player.controlRight : player.controlLeft);
             var operation = new PendingTransfer { Source = server, Target = target, Owner = player, OwnerTS = ts, Socket = socket,
-                Position = destination, Velocity = velocity, IssuedAt = now,
-                ArrivalEdgeEast = spot.Inset == 0 ? !east : null };
+                Position = destination, Velocity = velocity, IssuedAt = now, Origin = player.position, Account = ts.Account,
+                SourceEdgeEast = east, ArrivalEdgeEast = spot.Inset == 0 ? !east : null };
             if (!_pending.TryAdd(who, operation)) continue;
             try
             {
                 // Retain native PreServerTransfer and target admission checks. Never bypass.
                 UnifiedServerCoordinator.TransferPlayerToServer((byte)who, target, ignoreChecks: false);
-                if (UnifiedServerCoordinator.GetClientCurrentlyServer((byte)who) != target) { Remove(who, operation); continue; }
+                if (UnifiedServerCoordinator.GetClientCurrentlyServer((byte)who) != target)
+                {
+                    if (Remove(who, operation) && Config.RequireRpgAdmission && Owns(who, operation, server))
+                        RejectEdge(server, ts, socket, east, left, right, operation.EdgeDenial ?? "暂时无法进入目标地图。");
+                    continue;
+                }
                 _cooldown[who] = now + Math.Clamp(Config.CooldownMs, 0, 500);
                 if (Config.TransferLog) TShock.Log.Info($"[EdgeStitch][ISSUE] {player.name} {server.Name}→{target.Name} " +
                     $"xy={destination.X / 16:F2},{destination.Y / 16:F2} velocity={velocity.X:F2},{velocity.Y:F2}; wait=spawn-processed");
             }
-            catch { Remove(who, operation); throw; }
+            catch (Exception ex)
+            {
+                if (!Config.RequireRpgAdmission) { Remove(who, operation); throw; }
+                Warn("edge", $"边界换乘失败：{ex.Message}");
+                if (!RecoverPublished(who, operation) && Remove(who, operation) && Owns(who, operation, server))
+                    RejectEdge(server, ts, socket, east, left, right, "边界换乘失败，已取消本次换图。");
+            }
         }
     }
     static bool Owns(int who, PendingTransfer p, ServerContext server) =>
@@ -180,6 +219,7 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
     public void OnPostServerTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
     {
         var e = args.Content;
+        if (Config.RequireRpgAdmission) _residents.TryRemove(e.Who, out _);
         if (!_pending.TryGetValue(e.Who, out var p)) return;
         if (p.NativeComplete || p.Source != e.From || p.Target != e.Server || !Owns(e.Who, p, e.Server))
         { Remove(e.Who, p); return; } // any subsequent route change invalidates the prior operation, including ABA
@@ -204,6 +244,8 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
             ReferenceEquals(p.Target, server) && server.Main.ServerSideCharacter)
             observation = p.Spawn;
         orig(player, root, context);
+        if (Config.RequireRpgAdmission && root is ServerContext world && Config.Index(world.Name) is 0 or 2)
+            _residents.TryRemove(who, out _);
         if (observation != null) observation.Completed = true;
     }
 
@@ -235,9 +277,17 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
             int who = row.Key; var p = row.Value;
             // The target may tick while the source is still publishing the route.
             if (p.Target != server || !p.NativeComplete) continue;
-            if (!Owns(who, p, server) || (p.Resolve != null && !ReferenceEquals(p.OwnerTS.Account, p.Account))) { Remove(who, p); continue; }
+            if (!Owns(who, p, server) || ((p.Resolve != null || Config.RequireRpgAdmission) &&
+                !ReferenceEquals(p.OwnerTS.Account, p.Account))) { Remove(who, p); continue; }
             if (p.SpawnRejected || now - p.IssuedAt > 8000) { FailLanding(server, who, p); continue; }
             if (!p.SpawnProcessed) continue;
+            if (Config.RequireRpgAdmission && (!p.Landed || p.ClientArrived) &&
+                Config.Index(server.Name) is 0 or 2 && Denial(p.OwnerTS, server) is string denial)
+            {
+                p.OwnerTS.SendInfoMessage(denial);
+                FailLanding(server, who, p);
+                continue;
+            }
             if (!p.Landed)
             {
                 try { TryLand(server, who, p, now); }
@@ -328,6 +378,7 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
     }
     public void ClearPlayer(int who)
     {
+        _residents.TryRemove(who, out _);
         _arrivalEdges.TryRemove(who, out _);
         if (_pending.TryGetValue(who, out var p) && Owns(who, p, p.Target)) return;
         _pending.TryRemove(who, out _); _cooldown.TryRemove(who, out _); _motion.TryRemove(who, out _);
@@ -347,6 +398,9 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
     }
     public List<string> Describe() => [
         "世界链: " + string.Join(" — ", Config.WorldChain),
+        .. Config.RequireRpgAdmission
+            ? new[] { $"RPG准入必需=True · 已注册={AppDomain.CurrentDomain.GetData(AdmissionPolicy.Key) is Func<TSPlayer, ServerContext, string?>}" }
+            : Array.Empty<string>(),
         $"启用={Config.Enabled} · 活动边界接触触发 · 对侧内缩{Math.Clamp(Config.LandingInsetTiles, 0, 1)}格 · 同Y/惯性保留",
         $"地面优先，上下各查 {Math.Clamp(Config.GroundSearchTiles, 10, 20)} 格，空中同高优先，全堵仍同高换乘",
         $"环形={Config.Loop} · 昼夜={Config.SyncClock} · 天气={Config.SyncWeather} · BOSS={Config.SyncProgress} · 困难转化={Config.SyncHardmode}",

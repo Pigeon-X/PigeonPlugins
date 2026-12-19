@@ -13,24 +13,54 @@ internal sealed class WorldSync
     private EdgeStitchConfig? current;
     private ServerContext[] members = [];
     private object[] providers = [];
+    private Guid[]? rpgWorlds;
     private bool SameWorlds() => members.Length == 3 && members.All(s => s.IsRunning)
-        && Enumerable.Range(0, 3).All(i => ReferenceEquals(providers[i], members[i].WorldDataProvider));
+        && Enumerable.Range(0, 3).All(i => ReferenceEquals(providers[i], members[i].WorldDataProvider)
+            && (rpgWorlds == null || members[i].Main.ActiveWorldFileData?.UniqueId == rpgWorlds[i]));
     private readonly Dictionary<ServerContext, long> lastReport = [];
     private ulong progress;
     private bool hard;
     private SeasonProgress? season;
     private readonly HashSet<Guid> pendingWall = [];
-    private const ulong WallBit = 1UL << SurvivalPolicy.Wall;
+    private const ulong WallBit = SeasonProgress.WallBit;
+    private ServerContext? starting, converting;
+    private bool startConsumed;
+
+    // StartHardmode 是公开入口。只放行本图更新中刚登记的一次原版调用。
+    public bool ConsumeStart(ServerContext world)
+    {
+        lock (gate)
+        {
+            if (starting != world || startConsumed || !SameWorlds() || !world.Dispatcher.CheckAccess()) return false;
+            startConsumed = true;
+            return true;
+        }
+    }
+
+    public string? SideDenial(ServerContext world, int index)
+    {
+        lock (gate)
+        {
+            if (season == null || current?.RequireRpgAdmission != true || !SameWorlds() ||
+                index is not (0 or 2) || members[index] != world || members[1].Main.hardMode)
+                return "三图同步尚未就绪。";
+            return season.SideDenial(index, world.Main.hardMode);
+        }
+    }
 
     public bool Ready(ServerContext server)
     {
         lock (gate) return season != null && SameWorlds() && members.Contains(server);
     }
 
-    public void WallDefeated(ServerContext server)
+    public void WallDefeated(ServerContext server, EdgeStitchConfig cfg)
     {
         lock (gate)
         {
+            int index = cfg.Index(server.Name);
+            if (!SurvivalPolicy.CountsWall(cfg.RequireRpgAdmission, index)) return;
+            if (cfg.RequireRpgAdmission && (season == null || !SameWorlds() || members[1] != server ||
+                server.Main.hardMode || (progress & WallBit) != 0)) return;
             pendingWall.Add(server.Main.ActiveWorldFileData.UniqueId);
             if (season == null || !SameWorlds() || !members.Contains(server)) return;
             try { RecordWall(); }
@@ -85,31 +115,48 @@ internal sealed class WorldSync
                 string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))).OfType<ServerContext>().ToArray();
             if (chain.Length != 3 || chain.Distinct().Count() != 3 || !chain.Contains(server)
                 || !string.Equals(chain[1].Name, cfg.ReferenceWorld, StringComparison.OrdinalIgnoreCase)) return;
+            // 必需模式禁止在线切换身份。普通配置重载时保留正在执行的原版转化。
+            if (cfg.RequireRpgAdmission && current?.RequireRpgAdmission == true) current = cfg;
             if (!ReferenceEquals(current, cfg) || !chain.SequenceEqual(members)
                 || !SameWorlds())
             {
                 season = null;
                 current = null;
-                var ledger = cfg.Survival ? new SeasonProgress(
+                var ids = cfg.Survival ? chain.Select(s => s.Main.ActiveWorldFileData.UniqueId).ToArray() : null;
+                var ledger = ids != null ? new SeasonProgress(
                     Path.Combine(TShockAPI.TShock.SavePath, "EdgeStitch", "progress"),
-                    chain.Select(s => s.Main.ActiveWorldFileData.UniqueId).ToArray()) : null;
+                    ids, cfg.RequireRpgAdmission) : null;
                 if (cfg.Split && chain[1].Main.hardMode)
                     throw new InvalidDataException("分区生存中图已困难化。请离线恢复或换图，不能通过清空标志回退。");
                 season = ledger;
                 current = cfg;
                 members = chain;
+                rpgWorlds = cfg.RequireRpgAdmission ? ids : null;
                 providers = chain.Select(s => (object)s.WorldDataProvider).ToArray();
                 lastReport.Clear();
                 progress = season?.Flags ?? 0;
                 reference = null;
                 hard = (progress & WallBit) != 0;
                 nextConversion = 0;
+                starting = converting = null;
+                if (cfg.RequireRpgAdmission)
+                {
+                    pendingWall.Clear();
+                    foreach (int side in new[] { 0, 2 })
+                    {
+                        bool nativeHard = chain[side].Main.hardMode;
+                        if (!season!.CanStart(side, nativeHard) && season.SideDenial(side, nativeHard) != null &&
+                            (nativeHard || hard))
+                            TShockAPI.TShock.Log.Warning($"[EdgeStitch] {chain[side].Name} 转化记录和地图状态待核对，入口关闭，不自动重转。");
+                    }
+                }
                 TShockAPI.TShock.Log.Info($"[EdgeStitch] 三图同步就绪，模式={cfg.Mode}，基准={cfg.ReferenceWorld}，昼夜={cfg.SyncClock}，天气={cfg.SyncWeather}，击败={cfg.SyncProgress}，困难转化={cfg.SyncHardmode}。");
             }
             int index = Array.IndexOf(chain, server);
             var policy = new SurvivalPolicy(cfg.Split);
             if (season != null && pendingWall.Count > 0 &&
-                chain.Any(s => pendingWall.Contains(s.Main.ActiveWorldFileData.UniqueId))) RecordWall();
+                (cfg.RequireRpgAdmission ? pendingWall.Contains(chain[1].Main.ActiveWorldFileData.UniqueId) :
+                    chain.Any(s => pendingWall.Contains(s.Main.ActiveWorldFileData.UniqueId)))) RecordWall();
             var main = server.Main;
             var source = chain[ClockPolicy.Source(chain[0].ActivePlayerCount, chain[1].ActivePlayerCount, chain[2].ActivePlayerCount)];
             if (ReferenceEquals(server, source))
@@ -120,7 +167,7 @@ internal sealed class WorldSync
             {
                 local = ReadProgress(server);
                 ulong next = progress | policy.NativeProgress(index, local);
-                if (cfg.Survival && !policy.Protected(index) && main.hardMode) next |= WallBit;
+                if (cfg.Survival && !policy.Protected(index) && SurvivalPolicy.InferWall(cfg.RequireRpgAdmission, main.hardMode)) next |= WallBit;
                 // Both bosses share downedBoss2. Their individual bag criteria use the bestiary.
                 if (server.NPC.downedBoss2)
                 {
@@ -140,20 +187,56 @@ internal sealed class WorldSync
             // all conversions have completed before starting the next world on its own tick.
             if (cfg.SyncHardmode && !WorldGen.TransformingWorld)
             {
-                hard |= policy.AllowConversion(index) && main.hardMode;
-                if (hard && policy.AllowConversion(index) && !main.hardMode && now >= nextConversion)
+                hard |= policy.AllowConversion(index) && SurvivalPolicy.InferWall(cfg.RequireRpgAdmission, main.hardMode);
+                if (cfg.RequireRpgAdmission && converting == server)
                 {
+                    if (main.hardMode)
+                    {
+                        season!.Complete(index);
+                        TShockAPI.TShock.Log.Info($"[EdgeStitch] {server.Name} 原版困难转化完成。");
+                    }
+                    else TShockAPI.TShock.Log.Warning($"[EdgeStitch] {server.Name} 困难标记丢失，入口保持关闭。");
+                    converting = null;
+                }
+                if (hard && policy.AllowConversion(index) && !main.hardMode && now >= nextConversion &&
+                    (!cfg.RequireRpgAdmission || (!chain[1].Main.hardMode && starting == null && converting == null &&
+                        season!.CanStart(index, main.hardMode))))
+                {
+                    if (cfg.RequireRpgAdmission)
+                    {
+                        season!.Begin(index);
+                        startConsumed = false;
+                        starting = server;
+                    }
                     nextConversion = now + 5000;
                     convert = true;
                 }
             }
         }
         bool changed = false;
-        if (convert && !server.Main.hardMode && !WorldGen.TransformingWorld)
+        if (convert)
         {
-            server.WorldGen.StartHardmode(false);
-            changed = server.Main.hardMode;
-            if (changed) TShockAPI.TShock.Log.Info($"[EdgeStitch] {server.Name} 已启动原版困难模式转化。");
+            try
+            {
+                if (!server.Main.hardMode && !WorldGen.TransformingWorld)
+                {
+                    server.WorldGen.StartHardmode(false);
+                    changed = server.Main.hardMode;
+                    if (changed) TShockAPI.TShock.Log.Info($"[EdgeStitch] {server.Name} 已启动原版困难模式转化。");
+                }
+            }
+            finally
+            {
+                if (cfg.RequireRpgAdmission) lock (gate)
+                {
+                    if (starting == server)
+                    {
+                        if (changed && startConsumed) converting = server;
+                        else TShockAPI.TShock.Log.Warning($"[EdgeStitch] {server.Name} 转化未确认启动，已关闭该侧，需离线核对。");
+                        starting = null;
+                    }
+                }
+            }
         }
         if (snapshot != null && now - snapshot.Stamp <= 1500)
         {

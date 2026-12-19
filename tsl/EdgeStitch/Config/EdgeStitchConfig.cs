@@ -62,6 +62,9 @@ public sealed class EdgeStitchConfig
     [JsonPropertyName("生存模式")]
     public string Mode { get; set; } = "兼容";
 
+    [JsonPropertyName("RPG准入必需")]
+    public bool RequireRpgAdmission { get; set; }
+
     [JsonIgnore] public bool Split => Mode == "分区生存";
     [JsonIgnore] public bool Survival => Split || Mode == "统一生存";
 
@@ -148,6 +151,8 @@ public sealed class EdgeStitchConfig
 
         if (config.WorldChain == null || config.WorldChain.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("世界链含空名称。");
+        if (config.RequireRpgAdmission && !config.Split)
+            throw new InvalidDataException("RPG准入必需仅可用于分区生存。");
         if (config.Survival)
         {
             if (!config.Enabled || config.WorldChain.Count != 3 || config.WorldChain.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
@@ -159,9 +164,9 @@ public sealed class EdgeStitchConfig
             config.SyncClock = config.SyncWeather = config.SyncProgress = config.SyncHardmode = false;
         else if (config.Mode != "兼容")
             throw new InvalidDataException("生存模式只支持兼容、独立世界、统一生存、分区生存。");
-        if (running != null && (running.Mode != config.Mode ||
+        if (running != null && (running.Mode != config.Mode || running.RequireRpgAdmission != config.RequireRpgAdmission ||
             (running.Survival && !running.WorldChain.SequenceEqual(config.WorldChain, StringComparer.OrdinalIgnoreCase))))
-            throw new InvalidDataException("请停服核对地图和进度后再切换生存模式或更换世界链。");
+            throw new InvalidDataException("请停服核对地图和进度后再切换生存模式、RPG准入必需或更换世界链。");
         if (config.WorldChain.Count == 0)
         {
             config.WorldChain = ["West", "Dev", "East"];

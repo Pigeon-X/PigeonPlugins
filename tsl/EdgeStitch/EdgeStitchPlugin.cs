@@ -22,7 +22,7 @@ namespace EdgeStitch;
 ///   - UnifiedServerCoordinator.TransferPlayerToServer(byte plr, ServerContext to)
 ///     （plr 是客户端索引；必须在源世界的 update 线程上调用）
 /// </summary>
-[PluginMetadata("EdgeStitch", "1.7.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
+[PluginMetadata("EdgeStitch", "1.8.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
 public sealed class EdgeStitchPlugin : BasePlugin
 {
     private readonly EdgeTransferManager _manager = new();

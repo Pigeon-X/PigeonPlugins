@@ -30,6 +30,7 @@ internal sealed class SurvivalHooks : IDisposable
     {
         this.manager = manager;
         this.sync = sync;
+        manager.Sync = sync;
         split = manager.Config.Split;
         // Bag predicates are separate from the native world/biome predicates.
         ProgressType?[] flags = [
@@ -54,6 +55,8 @@ internal sealed class SurvivalHooks : IDisposable
         On.Terraria.Player.Spawn += manager.ObserveSpawn;
         UnifierApi.EventHub.Coordinator.PreServerTransfer.Register(Transfer, HandlerPriority.Highest);
         UnifierApi.EventHub.Coordinator.ServerCheckPlayerCanJoinIn.Register(Join, HandlerPriority.Highest);
+        if (manager.Config.RequireRpgAdmission)
+            UnifierApi.EventHub.Coordinator.SwitchJoinServer.Register(SelectMiddle, HandlerPriority.Highest);
         if (!split) return;
         On.Terraria.WorldGenSystemContext.StartHardmode += Start;
         On.Terraria.NPC.DoDeathEvents += Death;
@@ -70,13 +73,33 @@ internal sealed class SurvivalHooks : IDisposable
         return bits.TryGetValue(key, out int bit) ? sync.HasProgress(w, manager.Config, bit) : null;
     }
 
-    // Do not redirect an arrival to a map whose native conversion is still running.
-    private bool Unavailable(ServerContext world) => manager.Config.Index(world.Name) >= 0 &&
-        (!sync.Ready(world) || (WorldGen.TransformingWorld && world.Main.hardMode));
+    private void SelectMiddle(ref ValueEventNoCancelArgs<SwitchJoinServerEvent> args)
+    {
+        // 只从宿主已通过原生资格检查的候选中选，绝不退到其他图。
+        args.Content.JoinServer = args.Content.Servers.FirstOrDefault(s =>
+            s.IsRunning && AdmissionPolicy.CanJoinInitially(manager.Config.Index(s.Name)) && !s.Main.hardMode);
+        args.StopPropagation = true;
+    }
 
     private void Join(ref ValueEventNoCancelArgs<ServerCheckPlayerCanJoinIn> args)
     {
-        if (manager.Config.Index(args.Content.Server.Name) < 0 || Unavailable(args.Content.Server)) args.Content.CanJoin = false;
+        ref var e = ref args.Content;
+        int index = manager.Config.Index(e.Server.Name);
+        if (index < 0) { e.CanJoin = false; return; }
+        if (!manager.Config.RequireRpgAdmission)
+        {
+            if (!sync.Ready(e.Server) || (WorldGen.TransformingWorld && e.Server.Main.hardMode)) e.CanJoin = false;
+            return;
+        }
+        int who = e.Player.whoAmI;
+        var player = (uint)who < Main.maxPlayers && ReferenceEquals(UnifiedServerCoordinator.globalClients[who], e.Client)
+            && ReferenceEquals(UnifiedServerCoordinator.players[who], e.Player)
+            && UnifiedServerCoordinator.GetClientCurrentlyServer(who) != null ? TShock.Players[who] : null;
+        string? denial = player == null && !AdmissionPolicy.CanJoinInitially(index)
+            ? "初次进入和重连只能选择中图。" : manager.Denial(player, e.Server);
+        if (denial == null) return;
+        e.CanJoin = false;
+        e.FailReason = Terraria.Localization.NetworkText.FromLiteral(denial);
     }
 
     private void Transfer(ref ReadonlyEventArgs<PreServerTransferEvent> args)
@@ -89,21 +112,11 @@ internal sealed class SurvivalHooks : IDisposable
             TShock.Players[e.Who]?.SendInfoMessage("附加地图请使用专用入口或返程指令。");
             return;
         }
-        string? denial = Unavailable(e.Target) ? "目标地图尚未就绪，请稍后再试。" : null;
-        if (denial == null && manager.Config.Index(e.Target.Name) >= 0 && WorldTravel.Admission is { } check)
-        {
-            try
-            {
-                denial = TShock.Players[e.Who] is { } actor ? check(actor, e.Target) : "角色未就绪。";
-            }
-            catch (Exception)
-            {
-                denial = "暂时无法确认地图准入条件。";
-            }
-        }
+        string? denial = manager.Denial(TShock.Players[e.Who], e.Target);
         if (denial == null) return;
         args.Handled = args.StopPropagation = true;
-        TShock.Players[e.Who]?.SendInfoMessage(denial);
+        if (!manager.RecordEdgeDenial(e.Who, e.Server, e.Target, denial))
+            TShock.Players[e.Who]?.SendInfoMessage(denial);
     }
 
     private void Death(On.Terraria.NPC.orig_DoDeathEvents orig, NPC npc, RootContext root, Player player)
@@ -113,7 +126,7 @@ internal sealed class SurvivalHooks : IDisposable
         try
         {
             orig(npc, root, player);
-            sync.WallDefeated(w);
+            sync.WallDefeated(w, manager.Config);
         }
         finally { deaths.TryRemove(root, out _); }
     }
@@ -121,7 +134,12 @@ internal sealed class SurvivalHooks : IDisposable
     private void Start(On.Terraria.WorldGenSystemContext.orig_StartHardmode orig, WorldGenSystemContext self, bool force)
     {
         // The original death routine creates the drop box. Only defer its conversion call.
-        if (self.root is ServerContext w && (manager.Config.Index(w.Name) == 1 || deaths.ContainsKey(w))) return;
+        if (self.root is ServerContext w)
+        {
+            int index = manager.Config.Index(w.Name);
+            if (index == 1 || deaths.ContainsKey(w)) return;
+            if (manager.Config.RequireRpgAdmission && index is 0 or 2 && (force || !sync.ConsumeStart(w))) return;
+        }
         orig(self, force);
     }
 
@@ -144,6 +162,9 @@ internal sealed class SurvivalHooks : IDisposable
         On.Terraria.Player.Spawn -= manager.ObserveSpawn;
         UnifierApi.EventHub.Coordinator.PreServerTransfer.UnRegister(Transfer);
         UnifierApi.EventHub.Coordinator.ServerCheckPlayerCanJoinIn.UnRegister(Join);
+        if (manager.Config.RequireRpgAdmission)
+            UnifierApi.EventHub.Coordinator.SwitchJoinServer.UnRegister(SelectMiddle);
+        manager.Sync = null;
         if (!split) return;
         On.Terraria.WorldGenSystemContext.StartHardmode -= Start;
         On.Terraria.NPC.DoDeathEvents -= Death;

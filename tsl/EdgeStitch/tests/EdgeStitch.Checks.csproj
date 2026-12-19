@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Core/SurvivalPolicy.cs" Link="SurvivalPolicy.cs"/>
+    <Compile Include="../Core/AdmissionPolicy.cs" Link="AdmissionPolicy.cs"/>
     <Compile Include="../Config/EdgeStitchConfig.cs" Link="EdgeStitchConfig.cs"/>
     <Compile Include="../Core/SeasonProgress.cs" Link="SeasonProgress.cs"/>
     <Compile Include="../Core/ClockPolicy.cs" Link="ClockPolicy.cs"/>

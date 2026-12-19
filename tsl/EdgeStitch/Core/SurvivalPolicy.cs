@@ -21,6 +21,9 @@ internal readonly record struct SurvivalPolicy(bool Split)
     public const ulong NativeMask = (1UL << 34) - 1;
     private const ulong EarlyFlags = 63UL | (1UL << 23) | (1UL << 31);
     public bool Protected(int index) => Split && index == 1;
+    public static bool CountsWall(bool requireRpg, int index) =>
+        index is >= 0 and <= 2 && (!requireRpg || index == 1);
+    public static bool InferWall(bool requireRpg, bool hardMode) => !requireRpg && hardMode;
     public bool AllowConversion(int index) => index is >= 0 and <= 2 && !Protected(index);
     public ulong NativeProgress(int index, ulong flags) => index is < 0 or > 2 ? 0 :
         flags & (Protected(index) ? EarlyFlags : NativeMask);

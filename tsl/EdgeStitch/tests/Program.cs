@@ -109,6 +109,7 @@ try
             Require(c.SyncProgress == (mode is "统一生存" or "分区生存"), "preset controls world progress");
             Require(c.SyncWeather == (mode != "独立世界"), "independent disables weather");
             Require(c.Split == (mode == "分区生存"), "split is opt-in");
+            Require(!c.RequireRpgAdmission, "旧配置默认不启用 RPG 准入");
         }
         catch (InvalidDataException) when (mode == "错误模式") { Require(File.ReadAllText(path) == config, "invalid config retained"); }
     }
@@ -137,3 +138,4 @@ try
 }
 finally { seasonDir.Delete(true); }
 Console.WriteLine($"{survivalChecks} survival checks passed");
+AdmissionChecks.Run();
