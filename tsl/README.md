@@ -22,7 +22,7 @@ dotnet build tsl/LazyAPI/LazyAPI.UnifierTSL.csproj -c Release "-p:UtslRuntimeDir
 - [CommandTool](CommandTool/) 处理标牌、开关和区域。旧 SignCommand 已合并。
 - [LazyAPI](LazyAPI/README.md) 提供占位符及公共 API。ProgressBag 按进度发放，PlayerReward 按有效赞助组发放，均需配套 LazyAPI。
 - [FixTools](FixTools/) 负责生存进度和游戏规则。账号、白名单与 Bot 查询见 [PGameAPI](https://github.com/Pigeon-X/PGameAPI)。
-- [Pigeon.CustomPlayer.DimensionLevel](Pigeon.CustomPlayer.DimensionLevel/) 构建时读取运行目录的 `plugins/StatusTextManager.dll`。维度子服与状态栏源码在 [PigeonDimension](https://github.com/Pigeon-X/PGameAPI/tree/main/src/PigeonDimension)。
+- 流光等级由[维度子服](https://github.com/Pigeon-X/PGameAPI/tree/main/src/PigeonDimension)提供，状态栏由 StatusTextManager 统一发送。升级旧服时移除独立的等级显示插件，保留 CustomPlayer 和维度子服。
 - [VeinMiner](VeinMiner/) 使用当前世界的 UTSL 事件与 TShock 建造权限。与 TShock 版共用配置、奖励规则和玩家开关模型。
 
 ## 验证

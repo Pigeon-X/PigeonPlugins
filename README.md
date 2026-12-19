@@ -10,7 +10,7 @@
 | 跨图与传送 | [EdgeStitch 1.3.1](tsl/EdgeStitch/)、[WorldSwitchRouter](tsl/WorldSwitchRouter/)、MapTp、TeleportRequest | MapTp、TeleportRequest、RandRespawn |
 | 世界生成与建筑 | SeamWorldGen、TileHelper、CommandTool | CommandTool、SwitchCommands |
 | 生存进度与奖励 | FixTools、ProgressBag、PlayerReward、CGive | FixTools、ProgressBag、PlayerReward、CGive、PerPlayerLoot、RandomFishingLoot |
-| 主城与显示 | PigeonCityPolicy、Pigeon.CustomPlayer.DimensionLevel、HelpPlus | Chrome.Title、HelpPlus、Chameleon |
+| 主城与显示 | PigeonCityPolicy、HelpPlus | Chrome.Title、HelpPlus、Chameleon |
 | 游戏规则与管理 | PeaceMode、AntiCheatingTool、VeinMiner | PeaceMode、AntiCheatingTool、VeinMiner、PersonalPermission、PlayerSpeed、VotePlus、SilentLogin |
 | 增益 | 无 | PermaBuff 或 Permabuffs，二者注册相同指令，只选一个 |
 
