@@ -9,11 +9,23 @@
     </PropertyGroup>
 
     <!-- 只依赖【契约程序集】：核心实现升级不必重编玩法；契约 DLL 由核心模块的 lib/ 提供 -->
-    <ItemGroup>
+    <ItemGroup Condition="'$(SurvivalMode)' != 'true'">
+        <Compile Remove="Survival/**/*.cs"/>
         <ProjectReference Include="..\VirtualWorldCore.Abstractions\VirtualWorldCore.Abstractions.csproj">
             <Private>false</Private>
             <ExcludeAssets>runtime</ExcludeAssets>
         </ProjectReference>
+    </ItemGroup>
+
+    <PropertyGroup Condition="'$(SurvivalMode)' == 'true'">
+        <Version>0.8.0</Version>
+        <BaseOutputPath>bin/Survival/</BaseOutputPath>
+        <OutputPath>bin/Survival/$(Configuration)/</OutputPath>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(SurvivalMode)' == 'true'">
+        <Compile Remove="AssemblyInfo.cs;MyPotWorldPlugin.cs;MyPotWorldConfig.cs;Prefs.cs;Survival/tests/**/*.cs" />
+        <ProjectReference Include="../../../EdgeStitch/EdgeStitch.csproj" Private="false" />
+        <EmbeddedResource Include="Survival/manifest.json" LogicalName="MyPotWorld.manifest.json" />
     </ItemGroup>
 
 </Project>

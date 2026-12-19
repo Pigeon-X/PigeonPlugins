@@ -15,6 +15,9 @@ dotnet build tsl/LazyAPI/LazyAPI.UnifierTSL.csproj -c Release "-p:UtslRuntimeDir
 ## 依赖与冲突
 
 - [EdgeStitch](EdgeStitch/) 接管相邻世界边缘换图，旧 BoundaryTransfer 已退出。跨服务器传送由维度处理。
+- 生存三图可在 EdgeStitch 中开启 `魔法海螺跨图`。西图和中图左半区去东海，东图和中图右半区去西海。贝壳电话海洋模式沿用同一规则。地狱模式、出生点模式及非世界链地图保持原行为。
+- [HouseRegion](HouseRegion/) 依赖 EdgeStitch 的原生切图及落点确认，提供圈地、三图成员管理和跨图回家。
+- [MyPotWorld 生存构建](UTSLServerPlugin/src/MyPotWorld/Survival/) 供独立里世界隔离测试，需显式选择构建模式和地图，并配套支持额外地图的维度子服。
 - [CommandTool](CommandTool/) 处理标牌、开关和区域。旧 SignCommand 已合并。
 - [LazyAPI](LazyAPI/README.md) 提供占位符及公共 API。ProgressBag 按进度发放，PlayerReward 按有效赞助组发放，均需配套 LazyAPI。
 - [FixTools](FixTools/) 负责生存进度和游戏规则。账号、白名单与 Bot 查询见 [PGameAPI](https://github.com/Pigeon-X/PGameAPI)。
