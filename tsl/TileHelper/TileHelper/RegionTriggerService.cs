@@ -102,6 +102,8 @@ public class RegionTriggerService
 			_offset.EnsureOrigin(world, rule);
 			foreach (RegionTriggerConfig regionTrigger in _cfg.RegionTriggers)
 			{
+				if (!string.IsNullOrWhiteSpace(regionTrigger.WorldName) &&
+					!string.Equals(regionTrigger.WorldName.Trim(), TileWorlds.Key(world), System.StringComparison.OrdinalIgnoreCase)) continue;
 				_rects.Add(new AbsRect
 				{
 					WorldKey = TileWorlds.Key(world),

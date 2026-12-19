@@ -6,6 +6,8 @@ public class RegionTriggerConfig
 {
 	public string Name = "";
 
+	public string WorldName = "";
+
 	public int XMin;
 
 	public int XMax;

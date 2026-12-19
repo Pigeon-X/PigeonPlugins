@@ -272,6 +272,8 @@ public static class ConfigText
 				RegionTriggerConfig regionTriggerConfig = c.RegionTriggers[j];
 				stringBuilder.AppendLine("    {");
 				stringBuilder.AppendLine("      \"名字\": " + Q(regionTriggerConfig.Name) + ",");
+				if (!string.IsNullOrWhiteSpace(regionTriggerConfig.WorldName))
+					stringBuilder.AppendLine("      \"世界名\": " + Q(regionTriggerConfig.WorldName) + ",");
 				stringBuilder.AppendLine("      \"最小X\": " + regionTriggerConfig.XMin + ",");
 				stringBuilder.AppendLine("      \"最大X\": " + regionTriggerConfig.XMax + ",");
 				stringBuilder.AppendLine("      \"最小Y\": " + regionTriggerConfig.YMin + ",");
