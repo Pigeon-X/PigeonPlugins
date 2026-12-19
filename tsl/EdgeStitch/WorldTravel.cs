@@ -14,6 +14,10 @@ namespace EdgeStitch;
 public static class WorldTravel
 {
     internal static volatile EdgeTransferManager? Current;
+
+    /// <summary>Optional gameplay gate for all mainland transfers, including /go and edges.
+    /// Null allows ordinary survival. A future RPG provider returns a denial message or null.</summary>
+    public static Func<TSPlayer, ServerContext, string?>? Admission { get; set; }
     public static bool Mainland(ServerContext world) =>
         Current?.Config.WorldChain.Contains(world.Name, StringComparer.OrdinalIgnoreCase) == true;
 

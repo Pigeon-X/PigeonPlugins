@@ -22,7 +22,7 @@ namespace EdgeStitch;
 ///   - UnifiedServerCoordinator.TransferPlayerToServer(byte plr, ServerContext to)
 ///     （plr 是客户端索引；必须在源世界的 update 线程上调用）
 /// </summary>
-[PluginMetadata("EdgeStitch", "1.6.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
+[PluginMetadata("EdgeStitch", "1.7.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
 public sealed class EdgeStitchPlugin : BasePlugin
 {
     private readonly EdgeTransferManager _manager = new();
@@ -53,7 +53,11 @@ public sealed class EdgeStitchPlugin : BasePlugin
         // TShock validates held item and permissions at Low before this handler.
         NetPacketHandler.Register<TeleportationPotion>(WorldTravel.OnItem, HandlerPriority.Lower);
 
-        if (_manager.Config.Survival) _survival = new SurvivalHooks(_sync, _manager);
+        if (_manager.Config.Survival)
+        {
+            _survival = new SurvivalHooks(_sync, _manager);
+            WorldTeleport.Provider = _manager;
+        }
         else _unlocks = new SharedUnlocks(_sync, _manager);
         _pulse = new SyncPulse(_manager, _sync);
         UnifierApi.EventHub.Game.PostUpdate.Register(OnPostUpdate, HandlerPriority.Normal);
@@ -78,7 +82,12 @@ public sealed class EdgeStitchPlugin : BasePlugin
         {
             UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnPostUpdate);
             NetPacketHandler.UnRegister<TeleportationPotion>(WorldTravel.OnItem);
-            if (ReferenceEquals(WorldTravel.Current, _manager)) WorldTravel.Current = null;
+            if (ReferenceEquals(WorldTravel.Current, _manager))
+            {
+                WorldTravel.Current = null;
+                WorldTravel.Admission = null;
+            }
+            if (ReferenceEquals(WorldTeleport.Provider, _manager)) WorldTeleport.Provider = null;
             _manager.Stop();
             _pulse?.Dispose();
             _survival?.Dispose();

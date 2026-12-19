@@ -89,9 +89,21 @@ internal sealed class SurvivalHooks : IDisposable
             TShock.Players[e.Who]?.SendInfoMessage("附加地图请使用专用入口或返程指令。");
             return;
         }
-        if (!Unavailable(e.Target)) return;
+        string? denial = Unavailable(e.Target) ? "目标地图尚未就绪，请稍后再试。" : null;
+        if (denial == null && manager.Config.Index(e.Target.Name) >= 0 && WorldTravel.Admission is { } check)
+        {
+            try
+            {
+                denial = TShock.Players[e.Who] is { } actor ? check(actor, e.Target) : "角色未就绪。";
+            }
+            catch (Exception)
+            {
+                denial = "暂时无法确认地图准入条件。";
+            }
+        }
+        if (denial == null) return;
         args.Handled = args.StopPropagation = true;
-        TShock.Players[args.Content.Who]?.SendInfoMessage("目标地图尚未就绪，请稍后再试。");
+        TShock.Players[e.Who]?.SendInfoMessage(denial);
     }
 
     private void Death(On.Terraria.NPC.orig_DoDeathEvents orig, NPC npc, RootContext root, Player player)

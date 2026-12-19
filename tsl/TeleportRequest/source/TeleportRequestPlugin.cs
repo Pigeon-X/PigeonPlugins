@@ -10,20 +10,18 @@ using UnifierTSL.Plugins;
 
 namespace TeleportRequest;
 
-[PluginMetadata("TeleportRequest", "1.0.4", "MarioE, Dr.Toxic, 肝帝熙恩", "传送前需要被传送者接受或拒绝请求")]
+[PluginMetadata("TeleportRequest", "1.1.0", "MarioE, Dr.Toxic, 肝帝熙恩", "传送前需要被传送者接受或拒绝请求")]
 public sealed class TeleportRequestPlugin : BasePlugin
 {
     private readonly bool[] _autoDeny = new bool[256];
     private readonly bool[] _autoAccept = new bool[256];
-    private sealed record Request(TSPlayer Sender, TSPlayer Target, ServerContext World,
+    private sealed record Request(TSPlayer Sender, TSPlayer Target,
         bool Here, long Interval, long Expires)
     {
         public long Next;
-        public bool Current => ReferenceEquals(GetPlayer(Sender.Index), Sender)
-            && ReferenceEquals(GetPlayer(Target.Index), Target)
-            && Sender.ConnectionAlive && Target.ConnectionAlive
-            && ReferenceEquals(Sender.GetCurrentServer(), World)
-            && ReferenceEquals(Target.GetCurrentServer(), World);
+        public WorldVisit From { get; } = new(Sender);
+        public WorldVisit To { get; } = new(Target);
+        public bool Current => From.Current && To.Current;
     }
 
     private volatile bool _running;
@@ -121,7 +119,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
             _poll[world] = now + 100;
             foreach (var r in _incoming.Values)
             {
-                if (!ReferenceEquals(r.World, world) || r.Next > now) continue;
+                if (!ReferenceEquals(r.To.World, world) || r.Next > now) continue;
                 r.Next = Math.Min(r.Expires, now + r.Interval);
                 (due ??= new()).Add(r);
             }
@@ -180,7 +178,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     private void RequestTransfer(CommandArgs e, bool here)
     {
-        if (!_running || !TryFindTarget(e, out var target)) return;
+        if (!_running || !TryFindTarget(e, here, out var target)) return;
         var sender = e.Player;
         if (ReferenceEquals(target, sender))
         {
@@ -188,9 +186,9 @@ public sealed class TeleportRequestPlugin : BasePlugin
             return;
         }
         var world = sender.GetCurrentServer();
-        if (world == null || !ReferenceEquals(world, target.GetCurrentServer()))
+        if (!WorldTeleport.Linked(world, target.GetCurrentServer()))
         {
-            sender.SendErrorMessage("请先与目标玩家进入同一张地图。");
+            sender.SendErrorMessage("当前地图与目标地图不能互传。");
             return;
         }
         if (!CanTeleportTo(sender, target))
@@ -198,17 +196,18 @@ public sealed class TeleportRequestPlugin : BasePlugin
             sender.SendErrorMessage($"你无法传送到玩家[{target.Name}]。");
             return;
         }
-        if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(sender))
-        {
-            TeleportAndNotify(here ? target : sender, here ? sender : target);
-            return;
-        }
         long interval = Math.Clamp(_config.IntervalInSeconds, 1, 86400) * 1000L;
         long now = Environment.TickCount64;
-        var request = new Request(sender, target, world, here, interval,
+        var request = new Request(sender, target, here, interval,
             now + (Math.Clamp(_config.TimeoutCount, 0, 86400) + 1L) * interval) { Next = now + interval };
+        if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(sender))
+        {
+            TeleportAndNotify(request, automatic: true);
+            return;
+        }
         lock (_gate)
         {
+            if (!request.Current) return;
             if (_incoming.TryGetValue(target.Index, out var old) && old.Current && old.Expires > now)
             {
                 sender.SendErrorMessage($"玩家[{target.Name}]已被其他玩家发出传送请求。");
@@ -234,8 +233,8 @@ public sealed class TeleportRequestPlugin : BasePlugin
     private void TPAccept(CommandArgs e)
     {
         var r = Take(e.Player);
-        if (!_running || r == null || !r.Current || !CanTeleportTo(r.Sender, r.Target)) return;
-        TeleportAndNotify(r.Here ? r.Target : r.Sender, r.Here ? r.Sender : r.Target);
+        if (!_running || r == null || !r.Current) return;
+        TeleportAndNotify(r, automatic: false);
     }
 
     private void TPDeny(CommandArgs e)
@@ -270,12 +269,12 @@ public sealed class TeleportRequestPlugin : BasePlugin
         e.Player.SendInfoMessage($"{(_autoAccept[e.Player.Index] ? "启用" : "解除")}自动接受传送请求。");
     }
 
-    private bool TryFindTarget(CommandArgs e, out TSPlayer target)
+    private bool TryFindTarget(CommandArgs e, bool here, out TSPlayer target)
     {
         target = null!;
         if (e.Parameters.Count == 0)
         {
-            e.Player.SendErrorMessage($"格式错误，正确格式为：{Commands.Specifier}tpa <玩家>");
+            e.Player.SendErrorMessage($"格式错误，正确格式为：{Commands.Specifier}{(here ? "tpahere" : "tpa")} <玩家>");
             return false;
         }
 
@@ -311,11 +310,32 @@ public sealed class TeleportRequestPlugin : BasePlugin
         return TShock.Players[index];
     }
 
-    private static void TeleportAndNotify(TSPlayer source, TSPlayer destination)
+    private void TeleportAndNotify(Request request, bool automatic)
     {
-        if (!source.Teleport(destination.X, destination.Y, 1)) return;
-        source.SendSuccessMessage($"已经传送到玩家[{destination.Name}]的当前位置。");
-        destination.SendSuccessMessage($"玩家[{source.Name}]已传送到你的当前位置。");
+        var (sender, target) = (request.Sender, request.Target);
+        var mover = request.Here ? target : sender;
+        var destination = request.Here ? sender : target;
+        var anchor = request.Here ? request.From : request.To;
+        // Capture the accepted position, never the original request position.
+        var position = destination.TPlayer.position;
+        bool Valid() => _running && request.Current && CanTeleportTo(sender, target)
+            && sender.HasPermission("tprequest.tpat")
+            && (automatic ? _autoAccept[target.Index] || HasOverride(sender) : target.HasPermission("tprequest.gettpr"));
+        bool Live() => _running && request.From.Connected && request.To.Connected;
+        WorldTeleport.Move(mover, anchor.World, Valid,
+            () => Live() && anchor.Current && destination.Active && !destination.TPlayer.dead ? position : null,
+            () =>
+            {
+                if (!Live()) return;
+                mover.SendSuccessMessage($"已传送到玩家[{destination.Name}]的位置。");
+                destination.SendSuccessMessage($"玩家[{mover.Name}]已传送到你的位置。");
+            },
+            () =>
+            {
+                if (!_running) return;
+                if (request.From.Connected && (sender != mover || request.From.Current)) sender.SendInfoMessage("传送未完成，请确认双方所在地图后重试。");
+                if (request.To.Connected && (target != mover || request.To.Current)) target.SendInfoMessage("传送请求已结束。");
+            });
     }
 
     private void SetupConfig()

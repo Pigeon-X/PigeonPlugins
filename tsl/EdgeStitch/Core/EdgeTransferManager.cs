@@ -13,8 +13,8 @@ using UnifierTSL.Servers;
 
 namespace EdgeStitch.Core;
 
-/// <summary>Boundary-only transport. Grounded players prefer a nearby floor. Never mutate spawn or terrain.</summary>
-public sealed class EdgeTransferManager
+/// <summary>One pending landing per connection for edges, items and command travel.</summary>
+public sealed partial class EdgeTransferManager : IWorldTeleport
 {
     const float TilePx = 16;
     sealed class SpawnObservation { public volatile bool Completed; }
@@ -32,6 +32,11 @@ public sealed class EdgeTransferManager
         public bool? ArrivalEdgeEast;
         public Func<ServerContext, TSPlayer, Vector2?>? Resolve;
         public Action<TSPlayer>? Arrived;
+        public Action? Failed;
+        public bool Returning;
+        public Vector2 Origin;
+        public object? Account;
+        public volatile bool SpawnRejected;
         public int Style = 6;
     }
     sealed record MotionSample(Player Owner, ISocket Socket, Vector2 Velocity, long At);
@@ -55,7 +60,7 @@ public sealed class EdgeTransferManager
         ReferenceEquals(op.Source, source) && ReferenceEquals(op.Target, target) && Owns(who, op, source);
 
     internal bool Travel(TSPlayer ts, ServerContext target, Func<ServerContext, TSPlayer, Vector2?> resolve,
-        Action<TSPlayer>? arrived, int style)
+        Action<TSPlayer>? arrived, int style, Action? failed = null, bool returning = false)
     {
         int who = ts.Index;
         var source = ts.GetCurrentServer();
@@ -66,7 +71,8 @@ public sealed class EdgeTransferManager
         var op = new PendingTransfer {
             Source = source, Target = target, Owner = ts.TPlayer, OwnerTS = ts,
             Socket = UnifiedServerCoordinator.globalClients[who].Socket,
-            Resolve = resolve, Arrived = arrived, Style = style, IssuedAt = Environment.TickCount64
+            Resolve = resolve, Arrived = arrived, Style = style, IssuedAt = Environment.TickCount64,
+            Failed = failed, Returning = returning, Origin = ts.TPlayer.position, Account = ts.Account
         };
         if (!Owns(who, op, source) || !_pending.TryAdd(who, op)) return false;
         try
@@ -170,7 +176,7 @@ public sealed class EdgeTransferManager
         UnifiedServerCoordinator.globalClients[who].Status == RemoteClient.ConnStatus.Active &&
         ReferenceEquals(UnifiedServerCoordinator.GetClientCurrentlyServer((byte)who), server);
     bool IsCurrent(int who, PendingTransfer p) => _pending.TryGetValue(who, out var current) && ReferenceEquals(p, current);
-    void Remove(int who, PendingTransfer p) => ((ICollection<KeyValuePair<int, PendingTransfer>>)_pending).Remove(new(who, p));
+    bool Remove(int who, PendingTransfer p) => ((ICollection<KeyValuePair<int, PendingTransfer>>)_pending).Remove(new(who, p));
     public void OnPostServerTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
     {
         var e = args.Content;
@@ -207,7 +213,7 @@ public sealed class EdgeTransferManager
         var observation = p.Spawn;
         p.Spawn = null;
         if (!LandingSearch.SpawnAccepted(mode == PacketHandleMode.Cancel, args.Server.Main.ServerSideCharacter,
-            observation?.Completed == true) || !Owns(args.Who, p, args.Server)) { Remove(args.Who, p); return; }
+            observation?.Completed == true) || !Owns(args.Who, p, args.Server)) { p.SpawnRejected = true; return; }
         // Duplicate spawn acknowledgements must not rewind a player who is already moving.
         p.SpawnProcessed = true;
     }
@@ -227,23 +233,24 @@ public sealed class EdgeTransferManager
         foreach (var row in _pending)
         {
             int who = row.Key; var p = row.Value;
-            if (p.Target != server) continue;
-            if (!Owns(who, p, server)) { Remove(who, p); continue; }
-            if (now - p.IssuedAt > 8000) { Warn(server.Name + who + ":timeout", "接缝握手未确认，已结束旧操作；不把完成日志当玩家成功。"); Remove(who, p); continue; }
-            if (!p.NativeComplete || !p.SpawnProcessed) continue;
+            // The target may tick while the source is still publishing the route.
+            if (p.Target != server || !p.NativeComplete) continue;
+            if (!Owns(who, p, server) || (p.Resolve != null && !ReferenceEquals(p.OwnerTS.Account, p.Account))) { Remove(who, p); continue; }
+            if (p.SpawnRejected || now - p.IssuedAt > 8000) { FailLanding(server, who, p); continue; }
+            if (!p.SpawnProcessed) continue;
             if (!p.Landed)
             {
                 try { TryLand(server, who, p, now); }
-                catch (Exception ex) { Remove(who, p); Warn("land", $"落点处理失败：{ex.Message}"); }
+                catch (Exception ex) { FailLanding(server, who, p); Warn("land", $"落点处理失败：{ex.Message}"); }
             }
             else if (p.ClientArrived)
             {
-                Remove(who, p);
+                if (!Remove(who, p)) continue;
                 try { p.Arrived?.Invoke(p.OwnerTS); }
                 catch (Exception ex) { Warn("ack", $"到达确认失败：{ex.Message}"); }
             }
             else if (now - p.LastLandingAt > 2000)
-            { Warn(server.Name + who + ":arrival", "客户端未确认接缝新坐标，已停止保护；不连续回拉/反复清速度。"); Remove(who, p); }
+            { FailLanding(server, who, p); }
         }
     }
     void TryLand(ServerContext server, int who, PendingTransfer p, long now)
@@ -255,13 +262,12 @@ public sealed class EdgeTransferManager
             if (!p.OwnerTS.IsLoggedIn || p.Resolve(server, p.OwnerTS) is not Vector2 pos ||
                 !WorldTravel.Safe(server, player, pos))
             {
-                Remove(who, p);
-                p.OwnerTS.SendInfoMessage("目标位置暂时不可用，已保留当前落点。");
+                FailLanding(server, who, p);
                 return;
             }
             p.Position = pos;
         }
-        if (!IsPositionInBounds(server, p.Position, player.width, player.height)) { Remove(who, p); return; }
+        if (!IsPositionInBounds(server, p.Position, player.width, player.height)) { FailLanding(server, who, p); return; }
         // One target-tick landing after the actual native spawn completion. No added 25/50ms delay.
         p.LandingAttempts++; p.LastLandingAt = now;
         server.RemoteClient.CheckSection(who, p.Position, 1);
