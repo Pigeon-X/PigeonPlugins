@@ -28,6 +28,9 @@ public sealed class EdgeTransferManager
         public volatile bool NativeComplete, SpawnProcessed, Landed, ClientArrived;
         public int LandingAttempts;
         public bool? ArrivalEdgeEast;
+        public Func<ServerContext, TSPlayer, Vector2?>? Resolve;
+        public Action<TSPlayer>? Arrived;
+        public int Style = 6;
     }
     sealed record MotionSample(Player Owner, ISocket Socket, Vector2 Velocity, long At);
     readonly ConcurrentDictionary<int, PendingTransfer> _pending = new();
@@ -37,9 +40,52 @@ public sealed class EdgeTransferManager
     readonly ConcurrentDictionary<int, MotionSample> _motion = new();
     readonly ConcurrentDictionary<string, long> _lastWarn = new();
     public EdgeStitchConfig Config { get; set; } = new();
+    private volatile bool _stopped;
+
+    internal void Stop()
+    {
+        _stopped = true;
+        _pending.Clear();
+    }
+
+    internal bool Travel(TSPlayer ts, ServerContext target, Func<ServerContext, TSPlayer, Vector2?> resolve,
+        Action<TSPlayer>? arrived, int style)
+    {
+        int who = ts.Index;
+        var source = ts.GetCurrentServer();
+        if (_stopped || !Config.Enabled || source == null || !target.IsRunning || !ts.IsLoggedIn ||
+            !source.Dispatcher.CheckAccess() || (uint)who >= Main.maxPlayers ||
+            source.Main.maxTilesX != target.Main.maxTilesX || source.Main.maxTilesY != target.Main.maxTilesY)
+            return false;
+        var op = new PendingTransfer {
+            Source = source, Target = target, Owner = ts.TPlayer, OwnerTS = ts,
+            Socket = UnifiedServerCoordinator.globalClients[who].Socket,
+            Resolve = resolve, Arrived = arrived, Style = style, IssuedAt = Environment.TickCount64
+        };
+        if (!Owns(who, op, source) || !_pending.TryAdd(who, op)) return false;
+        try
+        {
+            if (source == target)
+            {
+                op.NativeComplete = op.SpawnProcessed = true;
+                return true;
+            }
+            UnifiedServerCoordinator.TransferPlayerToServer((byte)who, target, ignoreChecks: false);
+            if (!Owns(who, op, target) || !op.NativeComplete) { Remove(who, op); return false; }
+            _cooldown[who] = op.IssuedAt + 500;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Remove(who, op);
+            Warn("travel", $"跨图请求失败：{ex.Message}");
+            return false;
+        }
+    }
 
     public void OnPostUpdate(ServerContext server)
     {
+        if (_stopped) return;
         ProcessPending(server);
         if (!Config.Enabled || Config.WorldChain.Count < 2) return;
         int index = Config.WorldChain.FindIndex(n => string.Equals(n, server.Name, StringComparison.OrdinalIgnoreCase));
@@ -148,7 +194,7 @@ public sealed class EdgeTransferManager
         if (p.ClientArrived) return;
         if (p.Landed && LandingSearch.ArrivalMatches(args.Packet.Position.X - p.Position.X,
             args.Packet.Position.Y - p.Position.Y, p.Velocity.Length(), Environment.TickCount64 - p.LastLandingAt))
-        { p.ClientArrived = true; Remove(args.Who, p); return; }
+        { p.ClientArrived = true; return; }
         args.HandleMode = PacketHandleMode.Cancel; args.StopPropagation = true;
     }
     void ProcessPending(ServerContext server)
@@ -161,8 +207,17 @@ public sealed class EdgeTransferManager
             if (!Owns(who, p, server)) { Remove(who, p); continue; }
             if (now - p.IssuedAt > 8000) { Warn(server.Name + who + ":timeout", "接缝握手未确认，已结束旧操作；不把完成日志当玩家成功。"); Remove(who, p); continue; }
             if (!p.NativeComplete || !p.SpawnProcessed) continue;
-            if (!p.Landed) TryLand(server, who, p, now);
-            else if (p.ClientArrived) Remove(who, p);
+            if (!p.Landed)
+            {
+                try { TryLand(server, who, p, now); }
+                catch (Exception ex) { Remove(who, p); Warn("land", $"落点处理失败：{ex.Message}"); }
+            }
+            else if (p.ClientArrived)
+            {
+                Remove(who, p);
+                try { p.Arrived?.Invoke(p.OwnerTS); }
+                catch (Exception ex) { Warn("ack", $"到达确认失败：{ex.Message}"); }
+            }
             else if (now - p.LastLandingAt > 2000)
             { Warn(server.Name + who + ":arrival", "客户端未确认接缝新坐标，已停止保护；不连续回拉/反复清速度。"); Remove(who, p); }
         }
@@ -171,6 +226,17 @@ public sealed class EdgeTransferManager
     {
         if (!IsCurrent(who, p) || !Owns(who, p, server) || p.LandingAttempts != 0) return;
         var player = p.Owner;
+        if (p.Resolve != null)
+        {
+            if (!p.OwnerTS.IsLoggedIn || p.Resolve(server, p.OwnerTS) is not Vector2 pos ||
+                !WorldTravel.Safe(server, player, pos))
+            {
+                Remove(who, p);
+                p.OwnerTS.SendInfoMessage("目标位置暂时不可用，已保留当前落点。");
+                return;
+            }
+            p.Position = pos;
+        }
         if (!IsPositionInBounds(server, p.Position, player.width, player.height)) { Remove(who, p); return; }
         // One target-tick landing after the actual native spawn completion. No added 25/50ms delay.
         p.LandingAttempts++; p.LastLandingAt = now;
@@ -178,7 +244,7 @@ public sealed class EdgeTransferManager
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
         p.OwnerTS.SendTileSquareCentered((int)(p.Position.X / 16), (int)(p.Position.Y / 16), 15);
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
-        player.Teleport(server, p.Position, 6, 0);
+        player.Teleport(server, p.Position, p.Style, 0);
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
         // Native Teleport catches its own effect errors. Honor the chosen landing
         // even if an optional native teleport effect returned early.
@@ -186,7 +252,7 @@ public sealed class EdgeTransferManager
         player.velocity = p.Velocity; // restore AFTER native Teleport zeroes velocity
         player.fallStart = player.fallStart2 = (int)(p.Position.Y / 16);
         player.grappling[0] = -1; player.grapCount = 0; player.pulley = false;
-        server.NetMessage.SendData(65, -1, -1, NetworkText.Empty, 0, player.whoAmI, p.Position.X, p.Position.Y, 6, 0, 0);
+        server.NetMessage.SendData(65, -1, -1, NetworkText.Empty, 0, player.whoAmI, p.Position.X, p.Position.Y, p.Style, 0, 0);
         if (!IsCurrent(who, p) || !Owns(who, p, server)) return;
         server.NetMessage.SendData(13, -1, -1, NetworkText.Empty, who);
         p.OwnerTS.LastNetPosition = player.position;
@@ -196,7 +262,7 @@ public sealed class EdgeTransferManager
             $"xy={p.Position.X / 16:F2},{p.Position.Y / 16:F2} velocity={player.velocity.X:F2},{player.velocity.Y:F2} " +
             $"elapsed={now - p.IssuedAt}ms; client-confirmation=pending");
     }
-    static bool HasFloor(ServerContext server, Vector2 position, int width, int height)
+    internal static bool HasFloor(ServerContext server, Vector2 position, int width, int height)
     {
         if (!IsPositionInBounds(server, position, width, height)) return false;
         float feet = position.Y + height;

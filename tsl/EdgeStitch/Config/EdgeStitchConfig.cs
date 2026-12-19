@@ -19,6 +19,9 @@ public sealed class EdgeStitchConfig
     [JsonPropertyName("首尾相连成环")]
     public bool Loop { get; set; }
 
+    [JsonPropertyName("魔法海螺跨图")]
+    public bool OceanTravel { get; set; }
+
     /// <summary>边缘带宽度（图格）。未配置「陆地边缘」的世界用它：距世界边缘这么多格内触发。</summary>
     [JsonPropertyName("边缘带宽度_格")]
     public int EdgeBandTiles { get; set; } = 40;

@@ -54,3 +54,11 @@ if (!LandingSearch.ArrivalMatches(0, 0, 0, 0)
     || LandingSearch.ArrivalMatches(float.NaN, 1, 1, 100))
     throw new Exception("Arrival confirmation bounds");
 Console.WriteLine("7 arrival checks passed");
+
+foreach (var (world, x, side) in new[] {
+    (0, 10f, 2), (0, 8390f, 2), (1, 4199.99f, 2), (1, 4200f, 0),
+    (2, 10f, 0), (2, 8390f, 0), (-1, 200f, -1), (3, 200f, -1),
+    (1, float.NaN, -1), (1, -1f, -1), (1, 8400f, -1) })
+    if (Continent.OppositeOcean(world, x * 16, 8400) != side)
+        throw new Exception($"Wrong ocean {world} {x}");
+Console.WriteLine("11 ocean checks passed");

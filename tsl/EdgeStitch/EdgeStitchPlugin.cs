@@ -22,7 +22,7 @@ namespace EdgeStitch;
 ///   - UnifiedServerCoordinator.TransferPlayerToServer(byte plr, ServerContext to)
 ///     （plr 是客户端索引；必须在源世界的 update 线程上调用）
 /// </summary>
-[PluginMetadata("EdgeStitch", "1.4.1", "Pigeon-X / 星梦", "边界接触换乘、地面优先、原高度回退，可选三图时间天气和通关同步")]
+[PluginMetadata("EdgeStitch", "1.5.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
 public sealed class EdgeStitchPlugin : BasePlugin
 {
     private readonly EdgeTransferManager _manager = new();
@@ -48,6 +48,9 @@ public sealed class EdgeStitchPlugin : BasePlugin
 
         _configPath = Path.Combine(configRegistrar.Directory, "EdgeStitch.json");
         _manager.Config = EdgeStitchConfig.Load(_configPath);
+        WorldTravel.Current = _manager;
+        // TShock validates held item and permissions at Low before this handler.
+        NetPacketHandler.Register<TeleportationPotion>(WorldTravel.OnItem, HandlerPriority.Lower);
 
         _unlocks = new SharedUnlocks(_sync, _manager);
         _pulse = new SyncPulse(_manager, _sync);
@@ -72,6 +75,9 @@ public sealed class EdgeStitchPlugin : BasePlugin
         if (disposing)
         {
             UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnPostUpdate);
+            NetPacketHandler.UnRegister<TeleportationPotion>(WorldTravel.OnItem);
+            if (ReferenceEquals(WorldTravel.Current, _manager)) WorldTravel.Current = null;
+            _manager.Stop();
             _pulse?.Dispose();
             _unlocks?.Dispose();
             UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnPostServerTransfer);
