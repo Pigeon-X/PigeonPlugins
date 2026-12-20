@@ -24,6 +24,18 @@ public class Plugin : LazyPlugin
 
     private volatile bool _disposed;
 
+    // The older host has no personal transfer mode. Bind once for both versions.
+    private static readonly Func<TSPlayer, bool> Personal =
+        typeof(TSPlayer).GetProperty("UsesPersonalCharacter")?.GetMethod?.CreateDelegate<Func<TSPlayer, bool>>()
+        ?? (_ => false);
+
+    private static bool BlockPersonalClaim(TSPlayer player, bool notify)
+    {
+        if (!Personal(player)) return false;
+        if (notify) player.SendErrorMessage("单人角色可查看礼包，请切回服务器角色后领取。");
+        return true;
+    }
+
     protected override void Dispose(bool disposing) => _disposed = true;
 
     // Compatibility for direct callers. An asynchronous command chain is accepted, never waited on.
@@ -40,6 +52,7 @@ public class Plugin : LazyPlugin
     private async ValueTask<bool> ReceiveBagAsync(TSPlayer Player, Bag bag, Func<bool> current, bool msg = true)
     {
         if (!Player.RealPlayer || !Player.Active || Player.GetCurrentServer() is not { } world) return false;
+        if (BlockPersonalClaim(Player, msg)) return false;
         var shared = AppDomain.CurrentDomain.GetData("Pigeon.EdgeStitch.BagProgress.v1") as Func<int, string, bool?>;
         if ((shared != null && shared(Player.Index, "") != true) || !Player.ProgressComplete(bag.Limit, shared))
         {
@@ -109,6 +122,7 @@ public class Plugin : LazyPlugin
             try
             {
                 await world.Dispatcher.SwitchAsync();
+                if (!Current() || BlockPersonalClaim(player, true)) return;
                 int received = 0;
                 foreach (var bag in bags)
                 {

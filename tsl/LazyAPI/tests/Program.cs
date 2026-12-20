@@ -89,6 +89,22 @@ var bag = ProgressBag.Config.Instance.Bag.First(b => b.Limit.SequenceEqual(["克
 Route(city);
 Check("bag blocked in city", !plugin.ReceiveBag(ts, bag, false) && ts.Awards == 0);
 Route(survival);
+// Synthetic player only. The production flag is read-only and bound to the login.
+if (typeof(TSPlayer).GetProperty("UsesPersonalCharacter") is { } personal)
+{
+    var session = typeof(TSPlayer).GetField("Ssc", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(ts)!;
+    var source = session.GetType().GetProperty("Source", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    var prior = source.GetValue(session);
+    var original = File.ReadAllBytes(path);
+    try
+    {
+        source.SetValue(session, Enum.Parse(source.PropertyType, "Personal"));
+        Check("personal fixture", personal.GetValue(ts) is true);
+        Check("personal cannot consume bag or grant items", !plugin.ReceiveBag(ts, bag, false) &&
+            ts.Awards == 0 && !bag.Receive.Contains(ts.Name) && File.ReadAllBytes(path).SequenceEqual(original));
+    }
+    finally { source.SetValue(session, prior); }
+}
 Check("bag allowed in survival", plugin.ReceiveBag(ts, bag, false) && ts.Awards == 1);
 Check("bag no double grant", !plugin.ReceiveBag(ts, bag, false) && ts.Awards == 1);
 const string bagKey = "Pigeon.EdgeStitch.BagProgress.v1";
