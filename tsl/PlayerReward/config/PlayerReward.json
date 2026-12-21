@@ -6,7 +6,7 @@
   "PlayerPacks": [],
   "SponsorPacks": [
     {
-      "Name": "会员",
+      "Name": "萤火",
       "Groups": [
         "会员"
       ],
@@ -23,7 +23,7 @@
       "IsHardMode": false
     },
     {
-      "Name": "会员(困难)",
+      "Name": "萤火(困难)",
       "Groups": [
         "会员"
       ],
@@ -35,7 +35,7 @@
       "IsHardMode": true
     },
     {
-      "Name": "流银",
+      "Name": "银辉",
       "Groups": [
         "流银"
       ],
@@ -52,7 +52,7 @@
       "IsHardMode": false
     },
     {
-      "Name": "流银(困难)",
+      "Name": "银辉(困难)",
       "Groups": [
         "流银"
       ],
@@ -66,7 +66,7 @@
       "IsHardMode": true
     },
     {
-      "Name": "流金",
+      "Name": "金曜",
       "Groups": [
         "流金"
       ],
@@ -83,7 +83,7 @@
       "IsHardMode": false
     },
     {
-      "Name": "流金(困难)",
+      "Name": "金曜(困难)",
       "Groups": [
         "流金"
       ],
@@ -98,7 +98,7 @@
       "IsHardMode": true
     },
     {
-      "Name": "流星",
+      "Name": "星冕",
       "Groups": [
         "流星"
       ],
@@ -117,7 +117,7 @@
       "IsHardMode": false
     },
     {
-      "Name": "流星(困难)",
+      "Name": "星冕(困难)",
       "Groups": [
         "流星"
       ],
@@ -132,7 +132,7 @@
       "IsHardMode": true
     },
     {
-      "Name": "流尊",
+      "Name": "苍穹",
       "Groups": [
         "流尊"
       ],
@@ -152,7 +152,7 @@
       "IsHardMode": false
     },
     {
-      "Name": "流尊(困难)",
+      "Name": "苍穹(困难)",
       "Groups": [
         "流尊"
       ],

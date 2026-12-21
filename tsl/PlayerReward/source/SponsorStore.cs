@@ -41,6 +41,17 @@ internal sealed class SponsorStore
         catch { db.Dispose(); throw; }
     }
 
+    // 领取记录沿用首次发布的包名，回退旧版本也不能重复领取。
+    private static readonly Dictionary<string, string> ClaimKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["萤火"] = "会员", ["萤火(困难)"] = "会员(困难)",
+        ["银辉"] = "流银", ["银辉(困难)"] = "流银(困难)",
+        ["金曜"] = "流金", ["金曜(困难)"] = "流金(困难)",
+        ["星冕"] = "流星", ["星冕(困难)"] = "流星(困难)",
+        ["苍穹"] = "流尊", ["苍穹(困难)"] = "流尊(困难)",
+    };
+    internal static string ClaimKey(string pack) => ClaimKeys.GetValueOrDefault(pack, pack);
+
     internal HashSet<string> Read(string name)
     {
         using var db=Open();
@@ -61,6 +72,11 @@ internal sealed class SponsorStore
             while(rd.Read()) if(!rd.IsDBNull(0))
                 result.UnionWith(rd.GetString(0).Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries));
         }
+        foreach (var (label, key) in ClaimKeys)
+        {
+            if (result.Contains(key)) result.Add(label);
+            else if (result.Contains(label)) result.Add(key);
+        }
         return result;
     }
 
@@ -73,7 +89,7 @@ internal sealed class SponsorStore
         cmd.Transaction=tx;
         cmd.CommandText="INSERT INTO PlayerRewardClaim (PlayerName,PackType,PackName,ClaimedAt) VALUES ($name,'Sponsor',$pack,datetime('now','localtime'))";
         cmd.Parameters.AddWithValue("$name",name);
-        cmd.Parameters.AddWithValue("$pack",pack);
+        cmd.Parameters.AddWithValue("$pack",ClaimKey(pack));
         if(cmd.ExecuteNonQuery()!=1) return false;
         tx.Commit();
         return true;

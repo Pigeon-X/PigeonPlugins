@@ -7,7 +7,7 @@ using UnifierTSL.Plugins;
 
 namespace PlayerReward;
 
-[PluginMetadata("PlayerReward","2.0.1","LaoSparrow / Pigeon-X","纯净生存赞助礼包")]
+[PluginMetadata("PlayerReward","2.0.2","LaoSparrow / Pigeon-X","纯净生存赞助礼包")]
 public sealed class PlayerRewardPlugin : LazyPlugin
 {
     private RewardCatalog catalog=null!;
@@ -22,6 +22,8 @@ public sealed class PlayerRewardPlugin : LazyPlugin
             throw new InvalidOperationException("请核对 TShock SQLite 存储路径。未启用赞助领取。");
         var path=Path.Combine(TShock.SavePath,"PlayerReward.json");
         catalog=RewardCatalog.Load(path);
+        if(catalog.SponsorPacks.Select(p=>SponsorStore.ClaimKey(p.Name)).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=catalog.SponsorPacks.Count)
+            throw new InvalidDataException("同一赞助礼包重复配置，请核对新旧包名。");
         if(catalog.PlayerPacks.Count!=0 || catalog.SponsorPacks.Count==0 ||
             catalog.SponsorPacks.Any(p=>p.Commands.Count!=0 || p.Items.Count is 0 or >50 ||
                 p.Items.Any(i=>i.Id>=ItemID.Count || i.Prefix!=0) ||
