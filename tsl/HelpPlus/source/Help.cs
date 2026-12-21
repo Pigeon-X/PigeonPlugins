@@ -20,10 +20,10 @@ using UnifierTSL.Surface.Hosting;
 namespace UserCheck;
 
 [ApiVersion(2, 1)]
-[PluginMetadata("HelpPlus", "2026.10.22.1", "Cai, 羽学", "更好的Help / UTSL 指令目录")]
+[PluginMetadata("HelpPlus", "2026.12.21.1", "Cai, 羽学", "更好的Help / UTSL 指令目录")]
 public class HelpPlus : TerrariaPlugin
 {
-    private readonly Command _command = new(Help, "help", "帮助", "?");
+    private readonly Command _command = new(Help, "帮助", "helpplus", "?") { HelpText = "按权限查看完整指令目录" };
 
     // UTSL 的插件发现器要求公开无参构造函数；宿主用 Activator.CreateInstance(type) 创建实例。
     public HelpPlus()
@@ -39,7 +39,7 @@ public class HelpPlus : TerrariaPlugin
     public override string Author => "Cai, 羽学";
     public override string Description => GetString("更好的Help");
     public override string Name => System.Reflection.Assembly.GetExecutingAssembly().GetName().Name!;
-    public override Version Version => new(2026, 10, 22, 1);
+    public override Version Version => new(2026, 12, 21, 1);
 
     private static string GetString(string text) => text;
     private static string GetString(string text, params object[] args) => string.Format(text, args);
@@ -48,10 +48,9 @@ public class HelpPlus : TerrariaPlugin
     public override void Initialize()
     {
         GeneralHooks.ReloadEvent += GeneralHooks_ReloadEvent;
-        Commands.ChatCommands.RemoveAll(x => x.Name == "help");
         Commands.ChatCommands.Add(this._command);
-        NetPacketHandler.ProcessPacketEvent.Register(OnRawChat, HandlerPriority.High);
-        TShock.Log.Info("[HelpPlus] UTSL 2026.10.22.1 统一指令目录已启用（legacy + declarative + endpoint）");
+        UnifierTSL.UnifierApi.EventHub.Chat.MessageEvent.Register(OnHelpMessage, HandlerPriority.Higher);
+        TShock.Log.Info("[HelpPlus] UTSL 2026.12.21.1 统一指令目录已启用（legacy + declarative + endpoint）");
         Config.Read();
 
         UnifierTSL.UnifierApi.EventHub.Game.PostUpdate.Register(FirstUpdate, HandlerPriority.Lowest);
@@ -222,30 +221,28 @@ public class HelpPlus : TerrariaPlugin
             })
             .ToList();
 
-        var wrapWidth = withSize;
-        if (wrapWidth < 20)
-        {
-            wrapWidth = 120;
-        }
-
+        // 色码不占显示宽度。按中英文实际字宽和条数折行，防止手机端二次折行。
+        int limit = isConsole ? Math.Max(40, withSize) : Math.Clamp(withSize, 20, 46);
         var allLines = new List<string>();
-        var currentLine = new StringBuilder();
-        foreach (var commandWithSpace in rendered.Select(command => $"{command} "))
+        int width = 0, count = 0;
+        var current = new StringBuilder();
+        foreach (var command in rendered)
         {
-            if (currentLine.Length + commandWithSpace.Length > wrapWidth)
+            int size = StripTags(command).Sum(c => c < 128 ? 1 : 2);
+            if (count > 0 && (width + 2 + size > limit || (!isConsole && count >= 3)))
             {
-                allLines.Add(currentLine.ToString().Trim());
-                currentLine.Clear();
+                allLines.Add(current.ToString());
+                current.Clear();
+                width = count = 0;
             }
-            currentLine.Append(commandWithSpace);
+            if (count++ != 0) { current.Append("  "); width += 2; }
+            current.Append(command);
+            width += size;
         }
-        if (currentLine.Length > 0)
-        {
-            allLines.Add(currentLine.ToString().Trim());
-        }
+        if (count > 0) allLines.Add(current.ToString());
 
         var configuredPageSize = Math.Max(1, pageSize);
-        var linesPerPage = isConsole ? configuredPageSize : Math.Min(30, configuredPageSize);
+        var linesPerPage = isConsole ? configuredPageSize : Math.Min(8, configuredPageSize);
         var linePages = Math.Max(1, (int)Math.Ceiling(allLines.Count / (double)linesPerPage));
         pages = linePages;
 
@@ -260,14 +257,14 @@ public class HelpPlus : TerrariaPlugin
 
         var result = new List<string>
         {
-            GetString($"[c/FE727D:命令列表] ([c/68A7E8:{page}]/[c/EC6AC9:{linePages}]):"),
+            isConsole ? $"命令列表 ({page}/{linePages})" : $"[c/59E5CD:全部指令] [c/8ACBFF:{page}/{linePages}] [c/9BB8D0:共{total}项]",
         };
 
         result.AddRange(allLines.Skip(lineStart).Take(take));
 
         if (page < linePages)
         {
-            result.Add(GetString($"请输入[c/68A7E8:{specifier}help {page + 1}]查看更多"));
+            result.Add(GetString($"[c/68A7E8:{specifier}帮助 {page + 1}] 下一页"));
         }
 
         if (entries.Count == 0)
@@ -284,43 +281,70 @@ public class HelpPlus : TerrariaPlugin
         e.Player.SendSuccessMessage(GetString("[HelpPlus]插件配置已重载！"));
     }
 
-    // UTSL：V2 /help 抢占聊天分发 → 在包层(Msg82 ChatModule Say)接管 /help、/帮助、/?
-    private void OnRawChat(ref ReadonlyEventArgs<ProcessPacketEvent> args)
+    // UTSL 已将原生 Help 和 Say 还原为指令文本。只处理玩家帮助，其他命令仍由原分发器执行。
+    private void OnHelpMessage(ref ReadonlyEventArgs<MessageEvent> args)
     {
+        if (args.Handled || !args.Content.Sender.IsClient) return;
+        string text = args.Content.Text.Trim();
+        string prefix = text.StartsWith(Commands.Specifier, StringComparison.Ordinal) ? Commands.Specifier :
+            text.StartsWith(Commands.SilentSpecifier, StringComparison.Ordinal) ? Commands.SilentSpecifier : "";
+        if (prefix.Length == 0 || text.Length <= prefix.Length || text.Length > 250) return;
+        var body = text[prefix.Length..];
+        int end = body.IndexOfAny([' ', '\t']);
+        string root = (end < 0 ? body : body[..end]).ToLowerInvariant();
+        // 其他别名仍走已注册命令的正常权限检查和分发。
+        if (root != "help") return;
+        var player = TShock.Players[args.Content.Sender.UserId];
+        if (player == null || !player.FinishedHandshake || player.IsDisabledPendingTrashRemoval ||
+            player.GetCurrentServer() != args.Content.Sender.SourceServer) return;
+        args.Handled = true;
+        args.StopPropagation = true;
         try
         {
-            var evt = args.Content;
-            if (evt.EventType != ProcessPacketEventType.BeforeOriginalProcess) return;
-            var raw = evt.RawData;
-            if (raw.Length < 9 || raw[0] != 82) return;
-            if (raw[1] != 1 || raw[2] != 0) return;
-            if (raw[3] != 3 || raw[4] != (byte)'S' || raw[5] != (byte)'a' || raw[6] != (byte)'y') return;
-            int len = raw[7];
-            if (len < 1 || raw.Length < 8 + len) return;
-            string text = Encoding.UTF8.GetString(raw.ToArray(), 8, len);
-            string spec = TShock.Config.GlobalSettings.CommandSpecifier;
-            string silent = TShock.Config.GlobalSettings.CommandSilentSpecifier;
-            if (string.IsNullOrEmpty(spec)) spec = "/";
-            string prefix = text.StartsWith(spec) ? spec : (!string.IsNullOrEmpty(silent) && text.StartsWith(silent) ? silent : string.Empty);
-            if (prefix.Length == 0 || text.Length <= prefix.Length) return;
-            string cmdText = text.Substring(prefix.Length).Trim();
-            if (cmdText.Length == 0) return;
-            string[] parts = cmdText.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0) return;
-            string root = parts[0].ToLowerInvariant();
-            if (root != "help" && root != "帮助" && root != "?") return;
-            var player = TShock.Players[evt.Who];
-            if (player == null) return;
-            TShock.Log.Info($"[HelpPlus] 玩家聊天已接管 /help：player={player.Name} args={string.Join(" ", parts.Skip(1))}");
-            var list = new List<string>();
-            for (int i = 1; i < parts.Length; i++) list.Add(parts[i]);
-            Help(new CommandArgs(cmdText, new CommandExecutor(player.GetCurrentServer(), (byte)player.Index), list));
-            args.Handled = true;
+            var values = body.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Skip(1).ToList();
+            var request = new CommandArgs(body, ToExecutor(player), values);
+            if (values.Count == 0 || int.TryParse(values[0], out _))
+            {
+                if (values.Count > 1 || values.Count == 1 && values[0] != "1")
+                {
+                    SendWarning(request, "常用指令只有一页。输入 /帮助 查看完整目录。");
+                    return;
+                }
+                var entries = BuildCommandEntries(request.Executor, true);
+                foreach (var line in QuickLines(entries, Commands.Specifier))
+                    player.SendMessage(line, 255, 244, 150);
+                return;
+            }
+            Help(request);
         }
         catch (Exception ex)
         {
-            try { TShock.Log.Error("[HelpPlus] help-packet ex: " + ex); } catch { }
+            TShock.Log.Error("[HelpPlus] 帮助渲染失败 " + ex.GetType().Name);
+            player.SendErrorMessage("帮助暂不可用，请联系管理员。");
         }
+    }
+
+    private static readonly (string Group, string[] Names)[] QuickGroups =
+    [
+        ("常用", ["help", "bear", "motd"]),
+        ("在线", ["名单", "playing"]),
+        ("跨服", ["go", "warp"]),
+        ("传送", ["tpa", "tpahere"]),
+        ("回应", ["接受tp", "拒绝tp"]),
+        ("服务", ["进度", "验证"])
+    ];
+
+    private static IEnumerable<string> QuickLines(List<HelpEntry> entries, string specifier)
+    {
+        yield return "[c/59E5CD:常用指令] [c/9BB8D0:· 按本服权限显示]";
+        foreach (var group in QuickGroups)
+        {
+            var names = group.Names.Where(name => entries.Any(e => e.Matches(name)))
+                .Select(name => $"[c/FFDB83:{specifier}{name}]").ToArray();
+            if (names.Length > 0)
+                yield return $"[c/8ACBFF:{group.Group}]  " + string.Join("  ", names);
+        }
+        yield return $"[c/59E5CD:{specifier}帮助] 完整目录  [c/FFDB83:{specifier}help 指令名] 用法";
     }
 
     private static void Help(CommandArgs args)
@@ -425,12 +449,12 @@ public class HelpPlus : TerrariaPlugin
         {
             if (entry.HelpDesc is { Length: > 0 })
             {
-                foreach (var line in entry.HelpDesc)
+                foreach (var line in entry.HelpDesc.Distinct().Where(line => line != entry.Summary))
                 {
                     SendInfo(args, line);
                 }
             }
-            else
+            else if (entry.HelpText != entry.Summary && !string.IsNullOrWhiteSpace(entry.HelpText))
             {
                 SendInfo(args, entry.HelpText);
             }
@@ -449,7 +473,7 @@ public class HelpPlus : TerrariaPlugin
                         SendInfo(args, GetString("  {0}{1} - {2}", specifier, actionPath, summary));
                     }
                 }
-                else if (!string.IsNullOrWhiteSpace(entry.HelpText))
+                else if (entry.HelpText != entry.Summary && !string.IsNullOrWhiteSpace(entry.HelpText))
                 {
                     SendInfo(args, entry.HelpText);
                 }
@@ -470,7 +494,7 @@ public class HelpPlus : TerrariaPlugin
 
         if (entry.Names.Count > 1)
         {
-            SendInfo(args, GetString("别名: [c/00ffff:{0}]", string.Join(",", entry.Names)));
+            SendInfo(args, GetString("别名: [c/00ffff:{0}]", string.Join(",", entry.Names.Where(name => !name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)))));
         }
 
         SendInfo(args, GetString("权限: {0}", FormatPermissions(entry.Permissions)));
@@ -513,7 +537,7 @@ public class HelpPlus : TerrariaPlugin
 
         if (entry.Names.Count > 1)
         {
-            SendInfo(args, GetString("根别名: [c/00ffff:{0}]", string.Join(",", entry.Names)));
+            SendInfo(args, GetString("根别名: [c/00ffff:{0}]", string.Join(",", entry.Names.Where(name => !name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)))));
         }
         SendInfo(args, GetString("来源插件: [c/8500ff:{0}]", string.IsNullOrWhiteSpace(entry.Source) ? "?" : entry.Source));
     }
@@ -557,15 +581,10 @@ public class HelpPlus : TerrariaPlugin
             }
         }
 
-        foreach (var root in catalog.Roots)
-        {
-            if (!result.Any(existing => existing.Names.Any(name => root.RootName.Equals(name, StringComparison.OrdinalIgnoreCase) || root.Aliases.Any(alias => alias.Equals(name, StringComparison.OrdinalIgnoreCase)))))
-            {
-                result.Add(CreateCatalogEntry(root, endpoints));
-            }
-        }
-
-        return result.Where(entry => IsEntryAvailable(entry, canRun, hasPermission, playerView)).ToList();
+        // 原始 UTSL 根没有 TShock 的授权元数据，只用于补充已注册命令的说明。
+        return result.Where(entry => IsEntryAvailable(entry, canRun, hasPermission, playerView))
+            .Where(entry => !playerView || !entry.Matches("aurarchitect") && !entry.Matches("aurconfirm"))
+            .DistinctBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static HelpEntry CreateLegacyEntry(Command command)
@@ -590,14 +609,9 @@ public class HelpPlus : TerrariaPlugin
     private static HelpEntry CreateDeclarativeEntry(Command command, CommandRootDefinition? root, CommandEndpointCatalog endpoints)
     {
         var names = command.Names.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (root != null)
-        {
-            names = new[] { root.RootName }.Concat(root.Aliases).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        }
-
         return new HelpEntry
         {
-            Name = root?.RootName ?? command.Name,
+            Name = command.Name,
             Names = names,
             Permissions = command.Permissions?.ToList() ?? new List<string>(),
             HelpText = command.HelpText ?? string.Empty,
@@ -607,22 +621,6 @@ public class HelpPlus : TerrariaPlugin
             IsLegacy = false,
             AllowServer = command.AllowServer,
             DoLog = command.DoLog,
-            Root = root,
-            EndpointTargets = GetEndpointTargets(root, endpoints),
-        };
-    }
-
-    private static HelpEntry CreateCatalogEntry(CommandRootDefinition root, CommandEndpointCatalog endpoints)
-    {
-        return new HelpEntry
-        {
-            Name = root.RootName,
-            Names = new[] { root.RootName }.Concat(root.Aliases).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            Permissions = new List<string>(),
-            HelpText = root.Summary,
-            Summary = root.Summary,
-            Source = root.SourceName,
-            IsLegacy = false,
             Root = root,
             EndpointTargets = GetEndpointTargets(root, endpoints),
         };
@@ -692,7 +690,7 @@ public class HelpPlus : TerrariaPlugin
             return playerView || entry.LegacyCommand.AllowServer;
         }
 
-        if (entry.Permissions.Count > 0 && !entry.Permissions.Any(hasPermission))
+        if ((!playerView && !entry.AllowServer) || (entry.Permissions.Count > 0 && !entry.Permissions.Any(hasPermission)))
         {
             return false;
         }
@@ -997,14 +995,15 @@ public class HelpPlus : TerrariaPlugin
             value = !string.IsNullOrWhiteSpace(entry.Summary) ? entry.Summary : entry.HelpText;
         }
 
-        value = System.Text.RegularExpressions.Regex.Replace(value ?? "", @"\[[^\]]*\]", "").Trim();
+        value = StripTags(value ?? "").Replace('[', '（').Replace(']', '）').Trim();
+        if (value.Equals("No help available.", StringComparison.OrdinalIgnoreCase)) return "";
         if (value.Length == 0)
         {
             return "";
         }
         if (value.Length > 18)
         {
-            value = value[..18] + "…";
+            value = value[..(char.IsHighSurrogate(value[17]) ? 17 : 18)] + "…";
         }
 
         return $"[c/508DC8:（{value}）]";
@@ -1019,7 +1018,7 @@ public class HelpPlus : TerrariaPlugin
             UnifierTSL.UnifierApi.EventHub.Game.IdleUpdate.UnRegister(FirstUpdate);
             Commands.ChatCommands.Remove(_command);
             GeneralHooks.ReloadEvent -= GeneralHooks_ReloadEvent;
-            try { NetPacketHandler.ProcessPacketEvent.UnRegister(OnRawChat); } catch { }
+            UnifierTSL.UnifierApi.EventHub.Chat.MessageEvent.UnRegister(OnHelpMessage);
         }
 
         base.Dispose(disposing);

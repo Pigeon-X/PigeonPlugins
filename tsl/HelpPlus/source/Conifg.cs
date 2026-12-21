@@ -33,7 +33,7 @@ public class Config
         this.ShortCommands = new Dictionary<string, string>
         {
             { "分界线", "分界线" },
-            { "1", "数字" },
+            { "1", "切换世界" },
             { "user", "用户" },
             { "login", "登录" },
             { "logout", "登出" },
@@ -136,7 +136,7 @@ public class Config
             { "poutreset", "重置导出" },
             { "ac", "反作弊" },
             { "开关", "控制" },
-            { "bear", "熊宠" },
+            { "bear", "佩戴称号" },
             { "custom", "自定义" },
             { "go", "传送" },
             { "dimip", "维度" },
@@ -305,6 +305,10 @@ public class Config
             using StreamReader streamReader = new (fileStream);
             result = JsonConvert.DeserializeObject<Config>(streamReader.ReadToEnd(), JsonSettings)!;
             result.ShortCommands ??= new Dictionary<string, string>();
+
+            // 仅替换早期内置说明，管理员自行改过的说明保持原样。
+            if (result.ShortCommands.GetValueOrDefault("bear") == "熊宠") result.ShortCommands["bear"] = "佩戴称号";
+            if (result.ShortCommands.GetValueOrDefault("1") == "数字") result.ShortCommands["1"] = "切换世界";
 
             // 旧配置通常没有新增的 UTSL 根命令映射；保留用户已有值，只补齐缺失项。
             foreach (var pair in new Config().ShortCommands)
