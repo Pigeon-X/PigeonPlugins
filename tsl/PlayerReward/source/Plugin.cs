@@ -1,4 +1,4 @@
-using LazyAPI;
+using Pigeon.Rewards;
 using Terraria;
 using Terraria.ID;
 using TShockAPI;
@@ -7,21 +7,23 @@ using UnifierTSL.Plugins;
 
 namespace PlayerReward;
 
-[PluginMetadata("PlayerReward","2.0.2","LaoSparrow / Pigeon-X","纯净生存赞助礼包")]
-public sealed class PlayerRewardPlugin : LazyPlugin
+[PluginMetadata("PlayerReward","2.0.3","LaoSparrow / Pigeon-X","纯净生存赞助礼包")]
+public sealed class PlayerRewardPlugin : RewardPlugin, IHotReloadPlugin
 {
     private RewardCatalog catalog=null!;
     private SponsorStore store=null!;
     private readonly object gate=new();
 
-    public override void Initialize()
+    protected override string ConfigPath => Path.Combine(TShock.SavePath,"PlayerReward.json");
+    protected override void ValidateExisting() => Load(create: false);
+
+    private void Load(bool create)
     {
         var cfg=TShock.Config.GlobalSettings;
         if(!string.Equals(cfg.StorageType,"sqlite",StringComparison.OrdinalIgnoreCase)
             || !string.IsNullOrWhiteSpace(cfg.SqliteConnectionString))
             throw new InvalidOperationException("请核对 TShock SQLite 存储路径。未启用赞助领取。");
-        var path=Path.Combine(TShock.SavePath,"PlayerReward.json");
-        catalog=RewardCatalog.Load(path);
+        catalog=RewardCatalog.Load(ConfigPath);
         if(catalog.SponsorPacks.Select(p=>SponsorStore.ClaimKey(p.Name)).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=catalog.SponsorPacks.Count)
             throw new InvalidDataException("同一赞助礼包重复配置，请核对新旧包名。");
         if(catalog.PlayerPacks.Count!=0 || catalog.SponsorPacks.Count==0 ||
@@ -29,8 +31,13 @@ public sealed class PlayerRewardPlugin : LazyPlugin
                 p.Items.Any(i=>i.Id>=ItemID.Count || i.Prefix!=0) ||
                 p.Groups.Any(g=>g is not ("会员" or "流银" or "流金" or "流星" or "流尊"))))
             throw new InvalidDataException("仅支持五档赞助物品包，禁止普通礼包、前缀和附加命令。");
-        store=new SponsorStore(Path.GetFullPath(Path.Combine(TShock.SavePath,cfg.SqliteDBPath)));
-        RegisterCommand(new Command(Sponsor,"sr","赞助礼包") { AllowServer=false,HelpText="/sr list 查看资格，/sr get [编号] 领取" });
+        store=new SponsorStore(Path.GetFullPath(Path.Combine(TShock.SavePath,cfg.SqliteDBPath)),create);
+    }
+
+    public override void Initialize()
+    {
+        Load(create: !IsHandoff);
+        Publish(new Command(Sponsor,"sr","赞助礼包") { AllowServer=false,HelpText="/sr list 查看资格，/sr get [编号] 领取" });
         UnifierApi.Logger.Info($"[PlayerReward] 已启用 {catalog.SponsorPacks.Count} 个赞助包，仅注册 /sr、/赞助礼包。");
     }
 
@@ -41,7 +48,8 @@ public sealed class PlayerRewardPlugin : LazyPlugin
 
     private void Sponsor(CommandArgs args)
     {
-        if(args.Player is not {} player) return;
+        using var request = BeginRequest();
+        if(request == null || args.Player is not {} player) return;
         if(!Current(player)) { player.SendErrorMessage("请先登录当前角色。"); return; }
         var parameters=args.Parameters;
         string verb=parameters.Count==0?"list":parameters[0].ToLowerInvariant();

@@ -2,12 +2,13 @@
   <Import Project="../LazyAPI/UtslReferences.props" />
   <PropertyGroup>
     <AssemblyName>PlayerReward</AssemblyName>
-    <Version>2.0.2</Version>
+    <Version>2.0.3</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../tshock/PlayerReward/Config.cs" Link="Config.cs" />
     <Compile Include="source/*.cs" />
+    <Compile Include="../Shared/Reward*.cs" Link="Shared/%(Filename)%(Extension)" />
     <Reference Include="LazyAPI" HintPath="$(UtslRuntimeDir)/plugins/LazyAPI.dll" Private="false" />
   </ItemGroup>
 </Project>

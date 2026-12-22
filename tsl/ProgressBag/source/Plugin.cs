@@ -1,4 +1,6 @@
-using LazyAPI;
+using Pigeon.Rewards;
+using LazyAPI.ConfigFiles;
+using Newtonsoft.Json;
 using LazyAPI.Extensions;
 using UnifierTSL;
 using UnifierTSL.Plugins;
@@ -6,20 +8,31 @@ using TShockAPI;
 
 namespace ProgressBag;
 
-[PluginMetadata("ProgressBag", "1.0.1.9", "少司命", "进度礼包")]
-public class Plugin : LazyPlugin
+[PluginMetadata("ProgressBag", "1.0.1.10", "少司命", "进度礼包")]
+public class Plugin : RewardPlugin, IHotReloadPlugin
 {
     public override string Author => "少司命";
 
     public override string Description => GetString("进度礼包");
 
     public override string Name => System.Reflection.Assembly.GetExecutingAssembly().GetName().Name!;
-    public override Version Version => new Version(1, 0, 1, 9);
+    public override Version Version => new Version(1, 0, 1, 10);
+
+    protected override string ConfigPath => Path.Combine(TShock.SavePath, $"ProgressBag.{Localizer.I18n.Culture.Name}.json");
+
+    protected override void ValidateExisting()
+    {
+        var settings = new JsonSerializerSettings { ContractResolver = new CultureContractResolver(Localizer.I18n.Culture) };
+        var data = JsonConvert.DeserializeObject<Config>(File.ReadAllText(ConfigPath), settings);
+        if (data?.Bag == null || data.Bag.Any(x => x == null || x.Receive == null || x.Limit == null ||
+            x.Group == null || x.Award == null || x.Command == null || string.IsNullOrWhiteSpace(x.Name)))
+            throw new InvalidDataException("进度礼包配置不完整，已取消在线更新。");
+    }
 
     public override void Initialize()
     {
         _disposed = false;
-        RegisterCommand(new Command("bag.use", GiftBag, "礼包", "bag") { AllowServer = false });
+        Publish(new Command("bag.use", GiftBag, "礼包", "bag") { AllowServer = false });
     }
 
     private volatile bool _disposed;
@@ -51,6 +64,8 @@ public class Plugin : LazyPlugin
 
     private async ValueTask<bool> ReceiveBagAsync(TSPlayer Player, Bag bag, Func<bool> current, bool msg = true)
     {
+        using var request = BeginRequest();
+        if (request == null) return false;
         if (!Player.RealPlayer || !Player.Active || Player.GetCurrentServer() is not { } world) return false;
         if (BlockPersonalClaim(Player, msg)) return false;
         var shared = AppDomain.CurrentDomain.GetData("Pigeon.EdgeStitch.BagProgress.v1") as Func<int, string, bool?>;
@@ -111,6 +126,8 @@ public class Plugin : LazyPlugin
 
     private void GiftBag(CommandArgs args)
     {
+        using var request = BeginRequest();
+        if (request == null) return;
         var player = args.Player;
         if (player == null || player.GetCurrentServer() is not { } world) return;
         var account = player.Account;
@@ -119,6 +136,8 @@ public class Plugin : LazyPlugin
             ReferenceEquals(player.GetCurrentServer(), world);
         async ValueTask Claim(IEnumerable<Bag> bags, bool single)
         {
+            using var batch = BeginRequest();
+            if (batch == null) return;
             try
             {
                 await world.Dispatcher.SwitchAsync();

@@ -7,7 +7,7 @@ namespace PlayerReward;
 internal sealed class SponsorStore
 {
     private readonly string connectionString;
-    internal SponsorStore(string file)
+    internal SponsorStore(string file, bool create = true)
     {
         connectionString = new SqliteConnectionStringBuilder {
             DataSource = file, Mode = SqliteOpenMode.ReadWrite, DefaultTimeout = 2, Pooling = false
@@ -23,7 +23,17 @@ internal sealed class SponsorStore
               PRIMARY KEY(PlayerName,PackType,PackName)
             )
             """;
-        schema.ExecuteNonQuery();
+        if (create) schema.ExecuteNonQuery();
+        schema.CommandText = "SELECT PlayerName, PackType, PackName, ClaimedAt FROM PlayerRewardClaim LIMIT 0";
+        using (schema.ExecuteReader()) { }
+        schema.CommandText = "SELECT name FROM pragma_table_info('PlayerRewardClaim') WHERE pk>0 ORDER BY pk";
+        using (var columns = schema.ExecuteReader())
+        {
+            var key = new List<string>();
+            while (columns.Read()) key.Add(columns.GetString(0));
+            if (!key.SequenceEqual(["PlayerName", "PackType", "PackName"], StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("领取记录主键不匹配，已停止发放。");
+        }
         schema.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='PlayerReward' COLLATE NOCASE";
         legacy = (long)schema.ExecuteScalar()! != 0;
         // Check the legacy layout now. A read error must never be treated as an empty claim history.

@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../tshock/PlayerReward/Config.cs" Link="Config.cs"/>
+    <Compile Include="../../Shared/RewardActivity.cs" Link="RewardActivity.cs"/>
     <Compile Include="../source/SponsorStore.cs" Link="SponsorStore.cs"/>
     <Compile Include="../../CommandTool/tests/Fixtures.cs" Link="Fixtures.cs"/>
     <Reference Include="TShockAPI" HintPath="$(TsDir)/TShockAPI.dll"/>

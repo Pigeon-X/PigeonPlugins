@@ -55,6 +55,10 @@ SQLitePCL.Batteries_V2.Init();string file=Path.Combine(Path.GetTempPath(),"PR-"+
 using (var db=new SqliteConnection($"Data Source={file};Pooling=False")){
     db.Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TABLE PlayerReward(Name TEXT,obtained_sponsor_packs TEXT);INSERT INTO PlayerReward VALUES ('Lab','会员,流银')";cmd.ExecuteNonQuery();
 }
+bool missingRejected=false;
+try { _=new SponsorStore(file, create:false); }
+catch(SqliteException) { missingRejected=true; }
+Check("热更新预检不建表",missingRejected);
 var store=new SponsorStore(file);
 Check("兼容旧 PlayerReward 表，阻止历史重复领取",!store.TryClaim("lab","会员")&&!store.TryClaim("Lab","流银"));
 Check("旧表历史名同时锁定新包名",!store.TryClaim("Lab","萤火")&&!store.TryClaim("Lab","银辉"));
@@ -68,5 +72,26 @@ int wins=0;
 Parallel.For(0,12,i=>{if(store.TryClaim("Lab", i%2==0?"流金":"金曜"))Interlocked.Increment(ref wins);});
 Check("12 次并发仅登记一次",wins==1);
 Check("重启后拒绝重复，角色与困难包相互独立",!new SponsorStore(file).TryClaim("LAB","流金") && store.TryClaim("Lab","流金(困难)") && store.TryClaim("Lab2","流金"));
+Check("切换后不能重复领",!new SponsorStore(file, create:false).TryClaim("Lab","金曜"));
+using (var db=new SqliteConnection($"Data Source={file};Pooling=False")){
+    db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TABLE PlayerRewardClaim; CREATE TABLE PlayerRewardClaim(PlayerName TEXT, PackType TEXT, PackName TEXT, ClaimedAt TEXT)";cmd.ExecuteNonQuery();
+}
+bool badRejected=false;
+try { _=new SponsorStore(file,create:false); } catch(InvalidDataException) { badRejected=true; }
+Check("主键损坏拒绝激活",badRejected);
 File.Delete(file);
+var requests = new Pigeon.Rewards.RewardActivity();
+Check("未启用拒绝请求", requests.Enter()==null);
+requests.Open();
+using (var batch=requests.Enter())
+{
+    Parallel.For(0,256,i=>{
+        using var item=requests.Enter();
+        if(item==null || requests.TryClose())throw new Exception("关闭了领取中的插件");
+    });
+    Check("异步批次仍在执行时拒绝卸载",!requests.TryClose()&&!requests.Closed);
+}
+Check("完成后关闭并阻止旧命令进入",requests.Idle && requests.TryClose() && requests.Enter()==null);
+requests.Open();
+Check("回退后可继续领",requests.Enter()!=null);
 Console.WriteLine($"PASS {passed}, FAIL {failed}");return failed;
