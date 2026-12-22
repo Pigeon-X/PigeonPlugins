@@ -24,19 +24,10 @@ namespace WorldCommandChannel;
 ///   只能拿到分派回显；看 CommandExecutor.SendMessage 的实现就知道，世界控制台分支输出只进该世界 logger。
 ///   宿主侧已补丁：世界控制台分支同时回传 RestPlayer、并镜像一份到静态 logger（落 logs\*.log）。
 /// </summary>
-[PluginMetadata("WorldCommandChannel", "1.0.0", "星梦", "按世界执行指令的 REST 通道（返回真实输出）")]
-public sealed class WorldCommandChannelPlugin : BasePlugin
+[PluginMetadata("WorldCommandChannel", "1.0.1", "星梦", "按世界执行指令的 REST 通道（返回真实输出）")]
+public sealed class WorldCommandChannelPlugin : LazyAPI.WorldEndpointPlugin, IHotReloadPlugin
 {
-    public override Task InitializeAsync(
-        IPluginConfigRegistrar configRegistrar,
-        ImmutableArray<PluginInitInfo> priorInitializations,
-        CancellationToken cancellationToken = default)
-    {
-        TShock.RestApi.Register(new SecureRestCommand("/world/list", WorldList, RestPermissions.restapi));
-        TShock.RestApi.Register(new SecureRestCommand("/world/command", WorldCommand, RestPermissions.restapi));
-        TShock.Log.Info("[WorldCommandChannel] 已注册 /world/list 与 /world/command（按世界执行指令，返回真实输出）");
-        return Task.CompletedTask;
-    }
+    protected override LazyAPI.WorldHandlers CreateHandlers() => new(WorldList, WorldCommand);
 
     /// <summary>安全读取查询参数（EscapedParameterCollection 的索引器缺键会抛）。</summary>
     private static string GetParam(RestRequestArgs args, string key)

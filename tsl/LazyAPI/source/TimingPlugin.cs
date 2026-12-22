@@ -8,7 +8,7 @@ using UnifierTSL.Events.Handlers;
 
 namespace LazyAPI;
 
-[PluginMetadata("LazyAPI", "1.1.1", "cc004 & members of UnrealMultiple, Pigeon-X", "LazyAPI for UTSL")]
+[PluginMetadata("LazyAPI", "1.1.2", "cc004 & members of UnrealMultiple, Pigeon-X", "LazyAPI for UTSL")]
 public sealed class TimingPlugin : BasePlugin
 {
     public override int InitializationOrder => 4;

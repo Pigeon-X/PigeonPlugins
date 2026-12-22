@@ -1,41 +1,23 @@
-using System.Collections.Immutable;
 using TShockAPI;
 using TShockAPI.Hooks;
-using UnifierTSL.PluginService;
 using UnifierTSL.Plugins;
 
 namespace CGive;
 
-[PluginMetadata("CGive", "1.0.1.2", "Leader, 肝帝熙恩", "离线 give / 登录补发 / 固定 SQLite")]
-public sealed class CGivePlugin : BasePlugin
+[PluginMetadata("CGive", "1.0.1.3", "Leader, 肝帝熙恩", "离线 give / 登录补发 / 固定 SQLite")]
+public sealed class CGivePlugin : LazyAPI.LoginDeliveryPlugin, IHotReloadPlugin
 {
-    private Command? _command;
+    protected override LazyAPI.DeliveryHandlers CreateHandlers() => new(OnPlayerPostLogin, GiveCommand);
+    protected override void InitializeStorage() => Data.Init();
 
-    public override Task InitializeAsync(
-        IPluginConfigRegistrar configRegistrar,
-        ImmutableArray<PluginInitInfo> priorInitializations,
-        CancellationToken cancellationToken = default)
+    protected override void ValidateExisting()
     {
-        Data.Init();
-
-        _command = new Command("cgive.admin", GiveCommand, "cgive")
-        {
-            AllowServer = false,
-            HelpText = "离线 give / 登录补发。"
-        };
-        Commands.ChatCommands.Add(_command);
-        PlayerHooks.PlayerPostLogin += OnPlayerPostLogin;
-
-        TShock.Log.Info("[CGive] UnifierTSL 1.0.1.2 已加载：固定使用 config/TShockAPI/CGive.sqlite，不跟随 MySQL。");
-        return Task.CompletedTask;
-    }
-
-    public override Task ShutdownAsync(CancellationToken cancellationToken = default)
-    {
-        PlayerHooks.PlayerPostLogin -= OnPlayerPostLogin;
-        if (_command is not null)
-            Commands.ChatCommands.Remove(_command);
-        return Task.CompletedTask;
+        Data.AttachExisting();
+        using var rows = Data.QueryReader("SELECT id, executer, cmd, who FROM CGive LIMIT 0");
+        using var claims = Data.QueryReader("SELECT name, id FROM Given LIMIT 0");
+        using var key = Data.QueryReader("SELECT pk FROM pragma_table_info('CGive') WHERE name = 'id' AND type = 'INTEGER'");
+        if (!key.Read() || key.Reader.GetInt32(0) != 1)
+            throw new InvalidDataException("CGive 数据库主键与当前版本不兼容。");
     }
 
     private static void OnPlayerPostLogin(PlayerPostLoginEventArgs args)

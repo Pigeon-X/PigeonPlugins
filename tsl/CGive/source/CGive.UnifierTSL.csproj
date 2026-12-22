@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../LazyAPI/UtslReferences.props" />
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
     <OutputType>Library</OutputType>
@@ -7,7 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <DefineConstants>$(DefineConstants);UTSL</DefineConstants>
+    <Version>1.0.1.3</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8604;CS8618;CS8625</NoWarn>
   </PropertyGroup>
@@ -19,11 +21,6 @@
     <Compile Include="CGivePlugin.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="UnifierTSL"><HintPath>$(UtslReferenceDir)/UnifierTSL.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="OTAPI"><HintPath>$(UtslReferenceDir)/OTAPI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="OTAPI.Runtime"><HintPath>$(UtslReferenceDir)/OTAPI.Runtime.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Newtonsoft.Json"><HintPath>$(UtslReferenceDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="Microsoft.Data.Sqlite"><HintPath>$(UtslReferenceDir)/Microsoft.Data.Sqlite.dll</HintPath><Private>false</Private></Reference>
+    <ProjectReference Include="../../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" />
   </ItemGroup>
 </Project>

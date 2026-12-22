@@ -7,6 +7,17 @@ public static class Data
 {
     private static string _connectionString = string.Empty;
 
+#if UTSL
+    public static void AttachExisting()
+    {
+        // Never create a second empty ledger during a live handover.
+        _connectionString = new SqliteConnectionStringBuilder {
+            DataSource = Path.Combine(TShock.SavePath, "CGive.sqlite"),
+            Mode = SqliteOpenMode.ReadWrite
+        }.ToString();
+    }
+#endif
+
     public static void Init()
     {
         var dbPath = Path.Combine(TShock.SavePath, "CGive.sqlite");

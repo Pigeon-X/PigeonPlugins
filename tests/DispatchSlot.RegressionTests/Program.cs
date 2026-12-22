@@ -1,0 +1,57 @@
+using LazyAPI;
+
+static void Check(bool success, string message)
+{
+    if (!success) throw new Exception(message);
+    Console.WriteLine("PASS " + message);
+}
+
+static void Reject(Action change, string message)
+{
+    try { change(); }
+    catch (InvalidOperationException) { Check(true, message); return; }
+    throw new Exception(message);
+}
+
+var slot = new DispatchSlot<string>();
+var initial = Guid.NewGuid();
+var candidate = Guid.NewGuid();
+var other = Guid.NewGuid();
+var installs = 0;
+void Install() => installs++;
+string Read() => slot.Invoke(s => s, "offline");
+
+Check(Read() == "offline" && !slot.Idle(Guid.Empty), "empty slot");
+Reject(() => slot.Publish(Guid.Empty, initial, "old", () => throw new InvalidOperationException()), "failed install");
+Check(Read() == "offline", "failed install published nothing");
+slot.Publish(Guid.Empty, initial, "old", Install);
+Reject(() => slot.Publish(Guid.Empty, candidate, "new", Install), "duplicate registration");
+Reject(() => slot.Publish(initial, initial, "new", Install), "reused token");
+Reject(() => slot.Restore(other, candidate, "other"), "mismatched rollback");
+Check(slot.Idle(initial) && Read() == "old" && installs == 1, "stable owner");
+Reject(() => slot.Invoke<string>(_ => throw new InvalidOperationException(), "offline"), "handler exception");
+Check(slot.Idle(initial), "failed callback releases its lease");
+slot.Publish(initial, candidate, "new", Install);
+Check(!slot.Release(initial) && Read() == "new" && installs == 1, "retired instance cannot uninstall new owner");
+
+using var entered = new ManualResetEventSlim();
+using var finish = new ManualResetEventSlim();
+int calls = 0;
+var running = Task.Run(() => slot.Invoke(s =>
+{
+    Interlocked.Increment(ref calls);
+    entered.Set();
+    if (!finish.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+    return s;
+}, "offline"));
+try
+{
+    Check(entered.Wait(TimeSpan.FromSeconds(5)) && !slot.Idle(candidate), "busy snapshot");
+    Reject(() => slot.Publish(candidate, other, "other", Install), "replacement while busy");
+    slot.Restore(initial, candidate, "old");
+    Check(Read() == "old" && !slot.Idle(initial), "rollback changes future requests only");
+    Reject(() => slot.Publish(initial, other, "other", Install), "wait for previous request after rollback");
+}
+finally { finish.Set(); }
+Check(await running == "new" && calls == 1 && slot.Idle(initial), "in-flight callback finishes once");
+Check(!slot.Release(candidate) && slot.Release(initial) && Read() == "offline", "cleanup by current owner only");
