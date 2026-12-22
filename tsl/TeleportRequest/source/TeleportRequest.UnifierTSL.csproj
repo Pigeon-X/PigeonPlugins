@@ -8,13 +8,14 @@
     <Nullable>enable</Nullable>
     <NoWarn>$(NoWarn);CS8602;CS8604</NoWarn>
     <LangVersion>latest</LangVersion>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Version>1.2.0</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../tshock/TeleportRequest/Config.cs" Link="Config.cs" />
     <Compile Include="TeleportRequestPlugin.cs" />
+    <Compile Include="HotReload.cs" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>

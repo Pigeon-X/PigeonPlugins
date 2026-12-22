@@ -10,8 +10,8 @@ using UnifierTSL.Plugins;
 
 namespace TeleportRequest;
 
-[PluginMetadata("TeleportRequest", "1.1.0", "MarioE, Dr.Toxic, 肝帝熙恩", "传送前需要被传送者接受或拒绝请求")]
-public sealed class TeleportRequestPlugin : BasePlugin
+[PluginMetadata("TeleportRequest", "1.2.0", "MarioE, Dr.Toxic, 肝帝熙恩", "传送前需要被传送者接受或拒绝请求")]
+public sealed partial class TeleportRequestPlugin : BasePlugin
 {
     private readonly bool[] _autoDeny = new bool[256];
     private readonly bool[] _autoAccept = new bool[256];
@@ -28,7 +28,17 @@ public sealed class TeleportRequestPlugin : BasePlugin
     private readonly object _gate = new();
     private readonly Dictionary<int, Request> _incoming = new();
     private readonly Dictionary<ServerContext, long> _poll = new();
-    private static Config _config = new();
+    private int _inFlight;
+    private sealed class RequestConfig : Config
+    {
+        [Newtonsoft.Json.JsonProperty("允许跨图传送请求")]
+        public bool CrossWorld = true;
+    }
+
+    private volatile RequestConfig _config = new();
+
+    private bool Linked(ServerContext? source, ServerContext? target) =>
+        (_config.CrossWorld || ReferenceEquals(source, target)) && WorldTeleport.Linked(source, target);
 
     internal static string ConfigPath => Path.Combine(TShock.SavePath, "tpconfig.json");
 
@@ -38,7 +48,14 @@ public sealed class TeleportRequestPlugin : BasePlugin
         CancellationToken cancellationToken = default)
     {
 
-        SetupConfig();
+        LoadConfig(create: true);
+        Attach();
+        return Task.CompletedTask;
+    }
+
+    private void Attach()
+    {
+        if (_running) return;
         _running = true;
         RegisterCommands();
         UnifierApi.EventHub.Netplay.SocketResetEvent.Register(OnReset, HandlerPriority.Normal);
@@ -50,7 +67,6 @@ public sealed class TeleportRequestPlugin : BasePlugin
         UnifierApi.EventHub.Game.PostUpdate.Register(OnUpdate, HandlerPriority.Normal);
 
         TShock.Log.Info("[TeleportRequest] UnifierTSL 版已加载。");
-        return Task.CompletedTask;
     }
 
     public override Task ShutdownAsync(CancellationToken cancellationToken = default)
@@ -63,7 +79,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
         GeneralHooks.ReloadEvent -= OnReload;
 
         UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnUpdate);
-        Commands.ChatCommands.RemoveAll(c => ReferenceEquals(c.CommandDelegate.Target, this));
+        PublishCommands([]);
         lock (_gate) { _incoming.Clear(); _poll.Clear(); }
         Array.Clear(_autoDeny);
         Array.Clear(_autoAccept);
@@ -76,36 +92,49 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     private void RegisterCommands()
     {
-        Commands.ChatCommands.Add(new Command("tprequest.gettpr", TPAccept, "接受tp", "atp")
+        PublishCommands([
+            new Command("tprequest.gettpr", TPAccept, "接受tp", "atp")
+            {
+                AllowServer = false,
+                HelpText = "接受传送请求。"
+            },
+            new Command("tprequest.tpauto", TPAutoDeny, "自动拒绝tp", "autodeny")
+            {
+                AllowServer = false,
+                HelpText = "自动拒绝所有人的传送请求。"
+            },
+            new Command("tprequest.tpauto", TPAutoAccept, "自动接受tp", "autoaccept")
+            {
+                AllowServer = false,
+                HelpText = "自动接受所有人的传送请求。"
+            },
+            new Command("tprequest.gettpr", TPDeny, "拒绝tp", "dtp")
+            {
+                AllowServer = false,
+                HelpText = "拒绝传送请求。"
+            },
+            new Command("tprequest.tpat", TPAHere, "tpahere")
+            {
+                AllowServer = false,
+                HelpText = "发出把指定玩家传送到你当前位置的请求。"
+            },
+            new Command("tprequest.tpat", TPA, "tpa")
+            {
+                AllowServer = false,
+                HelpText = "发出传送到指定玩家当前位置的请求。"
+            },
+        ]);
+    }
+
+    private void PublishCommands(Command[] commands)
+    {
+        while (true)
         {
-            AllowServer = false,
-            HelpText = "接受传送请求。"
-        });
-        Commands.ChatCommands.Add(new Command("tprequest.tpauto", TPAutoDeny, "自动拒绝tp", "autodeny")
-        {
-            AllowServer = false,
-            HelpText = "自动拒绝所有人的传送请求。"
-        });
-        Commands.ChatCommands.Add(new Command("tprequest.tpauto", TPAutoAccept, "自动接受tp", "autoaccept")
-        {
-            AllowServer = false,
-            HelpText = "自动接受所有人的传送请求。"
-        });
-        Commands.ChatCommands.Add(new Command("tprequest.gettpr", TPDeny, "拒绝tp", "dtp")
-        {
-            AllowServer = false,
-            HelpText = "拒绝传送请求。"
-        });
-        Commands.ChatCommands.Add(new Command("tprequest.tpat", TPAHere, "tpahere")
-        {
-            AllowServer = false,
-            HelpText = "发出把指定玩家传送到你当前位置的请求。"
-        });
-        Commands.ChatCommands.Add(new Command("tprequest.tpat", TPA, "tpa")
-        {
-            AllowServer = false,
-            HelpText = "发出传送到指定玩家当前位置的请求。"
-        });
+            var old = Volatile.Read(ref Commands.ChatCommands);
+            var next = old.Where(c => !ReferenceEquals(c.CommandDelegate.Target, this)).ToList();
+            next.AddRange(commands);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref Commands.ChatCommands, next, old), old)) return;
+        }
     }
 
     private void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
@@ -115,7 +144,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
         List<Request>? due = null;
         lock (_gate)
         {
-            if (_incoming.Count == 0 || _poll.GetValueOrDefault(world) > now) return;
+            if (!_running || _incoming.Count == 0 || _poll.GetValueOrDefault(world) > now) return;
             _poll[world] = now + 100;
             foreach (var r in _incoming.Values)
             {
@@ -186,7 +215,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
             return;
         }
         var world = sender.GetCurrentServer();
-        if (!WorldTeleport.Linked(world, target.GetCurrentServer()))
+        if (!Linked(world, target.GetCurrentServer()))
         {
             sender.SendErrorMessage("当前地图与目标地图不能互传。");
             return;
@@ -196,10 +225,11 @@ public sealed class TeleportRequestPlugin : BasePlugin
             sender.SendErrorMessage($"你无法传送到玩家[{target.Name}]。");
             return;
         }
-        long interval = Math.Clamp(_config.IntervalInSeconds, 1, 86400) * 1000L;
+        var config = _config;
+        long interval = config.IntervalInSeconds * 1000L;
         long now = Environment.TickCount64;
         var request = new Request(sender, target, here, interval,
-            now + (Math.Clamp(_config.TimeoutCount, 0, 86400) + 1L) * interval) { Next = now + interval };
+            now + (config.TimeoutCount + 1L) * interval) { Next = now + interval };
         if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(sender))
         {
             TeleportAndNotify(request, automatic: true);
@@ -207,7 +237,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
         }
         lock (_gate)
         {
-            if (!request.Current) return;
+            if (!_running || !request.Current) return;
             if (_incoming.TryGetValue(target.Index, out var old) && old.Current && old.Expires > now)
             {
                 sender.SendErrorMessage($"玩家[{target.Name}]已被其他玩家发出传送请求。");
@@ -232,6 +262,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     private void TPAccept(CommandArgs e)
     {
+        if (!_running) return;
         var r = Take(e.Player);
         if (!_running || r == null || !r.Current) return;
         TeleportAndNotify(r, automatic: false);
@@ -239,6 +270,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     private void TPDeny(CommandArgs e)
     {
+        if (!_running) return;
         var r = Take(e.Player);
         if (r == null) return;
         e.Player.SendSuccessMessage($"已拒绝玩家[{r.Sender.Name}]的传送请求。");
@@ -247,6 +279,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     private void TPAutoDeny(CommandArgs e)
     {
+        if (!_running) return;
         if (_autoAccept[e.Player.Index])
         {
             e.Player.SendErrorMessage("请先解除自动接受传送。");
@@ -259,6 +292,7 @@ public sealed class TeleportRequestPlugin : BasePlugin
 
     private void TPAutoAccept(CommandArgs e)
     {
+        if (!_running) return;
         if (_autoDeny[e.Player.Index])
         {
             e.Player.SendErrorMessage("请先解除自动拒绝传送。");
@@ -318,46 +352,69 @@ public sealed class TeleportRequestPlugin : BasePlugin
         var anchor = request.Here ? request.From : request.To;
         // Capture the accepted position, never the original request position.
         var position = destination.TPlayer.position;
-        bool Valid() => _running && request.Current && CanTeleportTo(sender, target)
+        bool Valid() => _running && request.Current && Linked(request.From.World, request.To.World) && CanTeleportTo(sender, target)
             && sender.HasPermission("tprequest.tpat")
             && (automatic ? _autoAccept[target.Index] || HasOverride(sender) : target.HasPermission("tprequest.gettpr"));
         bool Live() => _running && request.From.Connected && request.To.Connected;
-        WorldTeleport.Move(mover, anchor.World, Valid,
-            () => Live() && anchor.Current && destination.Active && !destination.TPlayer.dead ? position : null,
-            () =>
-            {
-                if (!Live()) return;
-                mover.SendSuccessMessage($"已传送到玩家[{destination.Name}]的位置。");
-                destination.SendSuccessMessage($"玩家[{mover.Name}]已传送到你的位置。");
-            },
-            () =>
-            {
-                if (!_running) return;
-                if (request.From.Connected && (sender != mover || request.From.Current)) sender.SendInfoMessage("传送未完成，请确认双方所在地图后重试。");
-                if (request.To.Connected && (target != mover || request.To.Current)) target.SendInfoMessage("传送请求已结束。");
-            });
-    }
-
-    private void SetupConfig()
-    {
+        Interlocked.Increment(ref _inFlight);
+        int finished = 0;
+        bool Finish()
+        {
+            if (Interlocked.Exchange(ref finished, 1) != 0) return false;
+            Interlocked.Decrement(ref _inFlight);
+            return true;
+        }
         try
         {
-            if (File.Exists(ConfigPath))
-                _config = Config.Read(ConfigPath);
-            else
-                _config = new Config();
-
-            _config.Write(ConfigPath);
+            WorldTeleport.Move(mover, anchor.World, Valid,
+                () => Live() && anchor.Current && destination.Active && !destination.TPlayer.dead ? position : null,
+                () =>
+                {
+                    if (!Finish() || !Live()) return;
+                    mover.SendSuccessMessage($"已传送到玩家[{destination.Name}]的位置。");
+                    destination.SendSuccessMessage($"玩家[{mover.Name}]已传送到你的位置。");
+                },
+                () =>
+                {
+                    if (!Finish() || !_running) return;
+                    if (request.From.Connected && (sender != mover || request.From.Current)) sender.SendInfoMessage("传送未完成，请确认双方所在地图后重试。");
+                    if (request.To.Connected && (target != mover || request.To.Current)) target.SendInfoMessage("传送请求已结束。");
+                });
         }
-        catch (Exception ex)
+        catch
         {
-            TShock.Log.Error("[TeleportRequest] 配置出现异常：" + ex);
+            Finish();
+            throw;
         }
+    }
+
+    private void LoadConfig(bool create)
+    {
+        var exists = File.Exists(ConfigPath);
+        if (!exists && !create) throw new FileNotFoundException("缺少 tpconfig.json");
+        var next = exists
+            ? Newtonsoft.Json.JsonConvert.DeserializeObject<RequestConfig>(File.ReadAllText(ConfigPath))
+            : new RequestConfig();
+        if (next == null || next.IntervalInSeconds is < 1 or > 86400 || next.TimeoutCount is < 0 or > 86400)
+            throw new InvalidDataException("传送间隔应为 1 到 86400 秒，超时次数应为 0 到 86400。");
+        if (!exists)
+        {
+            using var file = new FileStream(ConfigPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            next.Write(file);
+        }
+        _config = next;
     }
 
     private void OnReload(ReloadEventArgs args)
     {
-        SetupConfig();
+        if (!_running) return;
+        try { LoadConfig(create: false); }
+        catch (Exception ex)
+        {
+            TShock.Log.Error("[TeleportRequest] 配置未重读 " + ex.GetType().Name);
+            args.Player?.SendErrorMessage("[TeleportRequest] 请检查 tpconfig.json，已保留上次配置。");
+            return;
+        }
         args.Player?.SendSuccessMessage("[TeleportRequest] 配置已重新加载。");
     }
 }
