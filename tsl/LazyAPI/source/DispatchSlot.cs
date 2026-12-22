@@ -8,26 +8,41 @@ internal sealed class DispatchSlot<T> where T : class
     private Guid owner;
     private T? current;
     private int executing;
+    private Func<bool>? canRetire;
+
+    internal bool IsCurrent(T instance) => ReferenceEquals(Volatile.Read(ref current), instance);
+
+    internal T? Enter()
+    {
+        lock(sync)
+        {
+            if(current != null) executing++;
+            return current;
+        }
+    }
+
+    internal void Exit() { lock(sync) executing--; }
 
     internal bool Idle(Guid id)
     {
-        lock (sync) return id != Guid.Empty && owner == id && executing == 0;
+        lock (sync) return id != Guid.Empty && owner == id && executing == 0 && (canRetire?.Invoke() ?? true);
     }
 
-    internal void Publish(Guid expected, Guid replacement, T callbacks, Action install)
+    internal void Publish(Guid expected, Guid replacement, T callbacks, Action install, Func<bool>? ready = null)
     {
         ArgumentNullException.ThrowIfNull(callbacks);
         lock (sync)
         {
-            if (replacement == Guid.Empty || expected == replacement || owner != expected || executing != 0)
+            if (replacement == Guid.Empty || expected == replacement || owner != expected || executing != 0 || canRetire?.Invoke() == false)
                 throw new InvalidOperationException("插件正在处理请求或运行版本已改变。");
             if (owner == Guid.Empty) install();
             current = callbacks;
             owner = replacement;
+            canRetire = ready;
         }
     }
 
-    internal void Restore(Guid id, Guid candidate, T callbacks)
+    internal void Restore(Guid id, Guid candidate, T callbacks, Func<bool>? ready = null)
     {
         lock (sync)
         {
@@ -38,6 +53,7 @@ internal sealed class DispatchSlot<T> where T : class
             // Never replay it on the old plugin.
             current = callbacks;
             owner = id;
+            canRetire = ready;
         }
     }
 
@@ -47,6 +63,7 @@ internal sealed class DispatchSlot<T> where T : class
         {
             if (id == Guid.Empty || owner != id) return false;
             current = null;
+            canRetire = null;
             owner = Guid.Empty;
             return true;
         }
@@ -54,14 +71,9 @@ internal sealed class DispatchSlot<T> where T : class
 
     internal TResult Invoke<TResult>(Func<T, TResult> invoke, TResult unavailable)
     {
-        T snapshot;
-        lock (sync)
-        {
-            if (current is null) return unavailable;
-            snapshot = current;
-            executing++;
-        }
+        var snapshot = Enter();
+        if (snapshot == null) return unavailable;
         try { return invoke(snapshot); }
-        finally { lock (sync) executing--; }
+        finally { Exit(); }
     }
 }

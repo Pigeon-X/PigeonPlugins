@@ -34,8 +34,11 @@ try {
     var shared = home with { Managers = [102], Users = [103] };
     Check(b.Replace(home, shared) && !b.Replace(home, null), "stale edit rejected");
     Check(shared.Manages(102) && shared.Allows(103) && !shared.Manages(103) && !shared.Allows(104), "roles");
+    var stale = new Book(file);
+    Check(stale.MatchesDisk() && b.MatchesDisk(), "handoff reads same book");
     Check(new Book(file).Find("西家")!.Allows(103), "durable membership");
     Check(b.Replace(shared, null) && new Book(file).Find("西家") == null, "delete");
+    Check(!stale.MatchesDisk() && b.MatchesDisk(), "old snapshot not reusable");
     Check(!Book.ValidName("[c:abc]") && !Book.ValidName("1") && Book.ValidName("小屋2"), "names");
     File.WriteAllText(file, "bad");
     try { _ = new Book(file); throw new Exception("corrupt book loaded"); }

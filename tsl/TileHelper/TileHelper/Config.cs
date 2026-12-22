@@ -11,7 +11,7 @@ public class Config
 
 	public bool Enable = true;
 
-	public string BuildingFolder = "buildings";
+	public string BuildingFolder = "Data/TileHelper/buildings";
 
 	public bool ProtectSec3Regions = true;
 

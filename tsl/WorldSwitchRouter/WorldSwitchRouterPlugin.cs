@@ -21,8 +21,8 @@ using UnifierTSL.Servers;
 
 namespace WorldSwitchRouter;
 
-[PluginMetadata("WorldSwitchRouter", "0.4.2", "15-UTSL", "默认落地世界 + 代理链路下的断开重连式世界切换（方案B-2 · 14 契约）")]
-public sealed class WorldSwitchRouterPlugin : BasePlugin
+[PluginMetadata("WorldSwitchRouter", "0.4.3", "15-UTSL", "默认落地世界 + 代理链路下的断开重连式世界切换（方案B-2 · 14 契约）")]
+public sealed class WorldSwitchRouterPlugin : LazyAPI.RouterDispatch, IHotReloadPlugin
 {
 	internal sealed record Pending(string WorldName, DateTime ExpireUtc);
 
@@ -63,71 +63,31 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 
 	private static string configPath = "";
 
-	private static volatile bool running;
+	private static int sending;
 	private static long nextSweep;
 	private static volatile Settings settings = new Settings();
 
 	private static readonly ConcurrentDictionary<string, Pending> pending = new ConcurrentDictionary<string, Pending>(StringComparer.OrdinalIgnoreCase);
 
-	private static object? dimensionPlugin;
+	// Resolve the current dimension plugin only when a frame is needed.
+	private static object? dimensionPlugin =>
+		(UnifierApi.PluginHosts.GetPluginHost("dotnet") as UnifierTSL.PluginHost.Hosts.Dotnet.DotnetPluginHost)?
+			.Plugins.FirstOrDefault(p => p.PluginAssembly.GetName().Name == "Dimensions.UnifierTSL")?.Plugin;
 
 	public override int InitializationOrder => 4;
-
-	public override void BeforeGlobalInitialize(ImmutableArray<IPluginContainer> plugins)
+	protected override void Configure(IPluginConfigRegistrar registrar) =>
+		configPath = Path.Combine(registrar.Directory, FileName);
+	protected override void InitializeStorage() => LoadSettings(createIfMissing: true);
+	protected override void ValidateExisting()
 	{
-		try
-		{
-			foreach (IPluginContainer item in plugins)
-			{
-				if (item.Plugin != null && item.Plugin.GetType().GetField("chatClient", BindingFlags.Instance | BindingFlags.NonPublic) != null)
-				{
-					dimensionPlugin = item.Plugin;
-					break;
-				}
-			}
-		}
-		catch
-		{
-			dimensionPlugin = null;
-		}
+		settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(configPath))
+			?? throw new InvalidDataException("世界路由配置为空");
 	}
+	protected override bool CanRetire() =>
+		Volatile.Read(ref sending) == 0 && drops.IsEmpty && pending.IsEmpty;
 
-	public override async Task InitializeAsync(IPluginConfigRegistrar configRegistrar, ImmutableArray<PluginInitInfo> priorInitializations, CancellationToken cancellationToken = default(CancellationToken))
-	{
-		foreach (PluginInitInfo item in priorInitializations)
-		{
-			if (item.Plugin.Name == "TShock")
-			{
-				await item.InitializationTask;
-			}
-		}
-		try
-		{
-			configPath = Path.Combine(configRegistrar.Directory, "settings.json");
-		}
-		catch
-		{
-			configPath = "";
-		}
-		LoadSettings(createIfMissing: true);
-		running = true;
-		UnifierApi.EventHub.Game.PostUpdate.Register(OnTick, HandlerPriority.Normal);
-		UnifierApi.EventHub.Game.IdleUpdate.Register(OnTick, HandlerPriority.Normal);
-		UnifierApi.EventHub.Coordinator.SwitchJoinServer.Register(OnSwitchJoinServer, HandlerPriority.Lowest);
-		UnifierApi.EventHub.Coordinator.PreServerTransfer.Register(OnPreServerTransfer, HandlerPriority.Normal);
-		UnifierApi.EventHub.Coordinator.PostServerTransfer.Register(OnPostServerTransfer, HandlerPriority.Normal);
-		try
-		{
-			TShock.RestApi.Register(new SecureRestCommand("/wsr/worldswitch-selftest", SelfTest, "tshock.rest.useapi"));
-			TShock.Log.Info("[WorldSwitchRouter] 已注册自测端点 /wsr/worldswitch-selftest（?player=&from=&to=）", null, null, 0, "WorldSwitchRouterPlugin.cs", "InitializeAsync", 101);
-		}
-		catch (Exception ex)
-		{
-			TShock.Log.Warning("[WorldSwitchRouter] 注册自测端点失败: " + ex.Message, null, null, 0, "WorldSwitchRouterPlugin.cs", "InitializeAsync", 104);
-		}
-		TShock.Log.Info($"[WorldSwitchRouter] 已加载 v0.4.2+trace（默认世界=「{settings.DefaultWorld}」，切换模式={(IsDropMode() ? "drop-and-reconnect(B-2回退)" : "signal-only(B-1:只发帧不干预)")}，发帧={(settings.SendWorldSwitchFrame ? "开" : "关")}，等待={settings.WaitBeforeDisconnectMs}ms，打点={(settings.TraceTimeline ? "开" : "关")}）", null, null, 0, "WorldSwitchRouterPlugin.cs", "InitializeAsync", 107);
-		TShock.Log.Info((dimensionPlugin != null) ? "[WorldSwitchRouter] 已定位维度子插件（持有 chatClient）—— 世界切换帧走它的聊天链路" : "★ [WorldSwitchRouter] 未找到持有 chatClient 的维度子插件：世界切换帧发不出去，代理级换世界不可用（请确认 Dimensions.UnifierTSL 是新版）", null, null, 0, "WorldSwitchRouterPlugin.cs", "InitializeAsync", 108);
-	}
+	protected override LazyAPI.RouterHandlers CreateHandlers() =>
+		new(OnTick, OnSwitchJoinServer, OnPreServerTransfer, OnPostServerTransfer, SelfTest);
 
 	private static void LoadSettings(bool createIfMissing)
 	{
@@ -372,7 +332,6 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 
 	private static void OnTick(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
 	{
-		if (!running) return;
 		if (!pending.IsEmpty)
 		{
 			long sweep = Volatile.Read(ref nextSweep);
@@ -415,24 +374,6 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 		}
 	}
 
-	public override Task ShutdownAsync(CancellationToken cancellationToken = default)
-	{
-		if (!running) return Task.CompletedTask;
-		running = false;
-		UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnTick);
-		UnifierApi.EventHub.Game.IdleUpdate.UnRegister(OnTick);
-		UnifierApi.EventHub.Coordinator.SwitchJoinServer.UnRegister(OnSwitchJoinServer);
-		UnifierApi.EventHub.Coordinator.PreServerTransfer.UnRegister(OnPreServerTransfer);
-		UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnPostServerTransfer);
-		drops.Clear();
-		pending.Clear();
-		dimensionPlugin = null;
-		return Task.CompletedTask;
-	}
-
-	public override ValueTask DisposeAsync(bool disposing) =>
-		disposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
-
 	private static void OnPostServerTransfer(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> args)
 	{
 		if (!settings.TraceTimeline)
@@ -457,6 +398,13 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 	}
 
 	private static async Task<bool> SendWorldSwitchFrameAsync(string player, string from, string to)
+	{
+		Interlocked.Increment(ref sending);
+		try { return await SendFrame(player, from, to).ConfigureAwait(false); }
+		finally { Interlocked.Decrement(ref sending); }
+	}
+
+	private static async Task<bool> SendFrame(string player, string from, string to)
 	{
 		try
 		{
@@ -535,7 +483,7 @@ public sealed class WorldSwitchRouterPlugin : BasePlugin
 
 	private static object SelfTest(RestRequestArgs args)
 	{
-		if (!running || UnifiedServerCoordinator.Servers.Any(s => s.Dispatcher.CheckAccess()))
+		if (UnifiedServerCoordinator.Servers.Any(s => s.Dispatcher.CheckAccess()))
 			return new Dictionary<string, object> { ["status"] = "503", ["error"] = "路由自测不可用" };
 		string param = GetParam(args, "player");
 		string param2 = GetParam(args, "from");

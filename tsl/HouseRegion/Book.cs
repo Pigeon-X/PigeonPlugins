@@ -58,6 +58,16 @@ internal sealed class Book
         state = new(rows);
     }
 
+    public bool MatchesDisk()
+    {
+        lock (gate)
+        {
+            var loaded = new Book(file);
+            return JsonSerializer.SerializeToUtf8Bytes(loaded.state.Rows).AsSpan()
+                .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(state.Rows));
+        }
+    }
+
     public static bool ValidName(string name) => name.Length is >= 1 and <= 18 && name is not ("1" or "2" or "clear")
         && name.All(c => char.IsLetterOrDigit(c) || c is '_' or '-');
     public House? Find(string name) => state.Names.GetValueOrDefault(name);

@@ -56,6 +56,8 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 	{
 	}
 
+	private Command command;
+
 	public override void Initialize()
 	{
 		_config = Config.Load();
@@ -71,6 +73,7 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 		val.HelpText = "AntiCheatingTool 管理指令";
 		val.HelpDesc = new string[7] { "/ac status —— 看三项开关 + 保护区参数", "/ac reload —— 重载配置（中文配置文件改完不用重启）", "/ac toggle nosummon|antiflood|multichest —— 开关对应功能", "/ac zone test —— 看自己是否在保护区内", "/ac zone radius <格> —— 热改地上和地下半径", "/ac zone depth <格> —— 热改地下深度", "/ac zone sky on|off —— 热改「出生点上空是否全保护」" };
 		chatCommands.Add(val);
+		command = val;
 		LogInfo("已加载 v" + Version?.ToString() + "，" + ProtectionZone.Describe(_config));
 		LogInfo("配置文件: " + Config.FilePath);
 	}
@@ -79,6 +82,8 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 	{
 		if (disposing)
 		{
+			if (command != null) Commands.ChatCommands.Remove(command);
+			command = null;
 			DetachProtection();
 			ServerApi.Detach();
 			ServerApi.Hooks.ServerJoin.Deregister(this, OnServerJoin);

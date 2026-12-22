@@ -13,37 +13,7 @@ public sealed partial class HousePlugin
 {
     private readonly AsyncLocal<TSPlayer?> editing = new();
 
-    private void Bind()
-    {
-        PlayerHooks.PlayerHasBuildPermission += OnBuild;
-        NetPacketHandler.Register<TileChange>(Tile, HandlerPriority.VeryHigh);
-        NetPacketHandler.Register<TileSquare>(Square, HandlerPriority.VeryHigh);
-        NetPacketHandler.Register<ChangeDoor>(Door, HandlerPriority.VeryHigh);
-        NetPacketHandler.Register<HitSwitch>(Switch, HandlerPriority.VeryHigh);
-        NetPacketHandler.Register<RequestChestOpen>(ChestOpen, HandlerPriority.VeryHigh);
-        NetPacketHandler.Register<SyncChestItem>(ChestItem, HandlerPriority.VeryHigh);
-        NetPacketHandler.Register<LiquidUpdate>(Liquid, HandlerPriority.VeryHigh);
-        On.Terraria.MessageBuffer.GetData_RootContext_int_int_refInt32 += Packet;
-        On.Terraria.WorldGenSystemContext.KillTile += Kill;
-        On.Terraria.WorldGenSystemContext.KillWall += Wall;
-    }
-
-    private void Unbind()
-    {
-        PlayerHooks.PlayerHasBuildPermission -= OnBuild;
-        NetPacketHandler.UnRegister<TileChange>(Tile);
-        NetPacketHandler.UnRegister<TileSquare>(Square);
-        NetPacketHandler.UnRegister<ChangeDoor>(Door);
-        NetPacketHandler.UnRegister<HitSwitch>(Switch);
-        NetPacketHandler.UnRegister<RequestChestOpen>(ChestOpen);
-        NetPacketHandler.UnRegister<SyncChestItem>(ChestItem);
-        NetPacketHandler.UnRegister<LiquidUpdate>(Liquid);
-        On.Terraria.MessageBuffer.GetData_RootContext_int_int_refInt32 -= Packet;
-        On.Terraria.WorldGenSystemContext.KillTile -= Kill;
-        On.Terraria.WorldGenSystemContext.KillWall -= Wall;
-    }
-
-    private void Packet(On.Terraria.MessageBuffer.orig_GetData_RootContext_int_int_refInt32 orig,
+    void LazyAPI.IRegionHandlers.Packet(On.Terraria.MessageBuffer.orig_GetData_RootContext_int_int_refInt32 orig,
         MessageBuffer self, RootContext root, int start, int length, out int type)
     {
         var previous = editing.Value;
@@ -52,14 +22,14 @@ public sealed partial class HousePlugin
         finally { editing.Value = previous; }
     }
 
-    private void Kill(On.Terraria.WorldGenSystemContext.orig_KillTile orig, WorldGenSystemContext self,
+    void LazyAPI.IRegionHandlers.Kill(On.Terraria.WorldGenSystemContext.orig_KillTile orig, WorldGenSystemContext self,
         int x, int y, bool fail, bool effectOnly, bool noItem)
     {
         if (self.root is ServerContext w && w.IsRunning && Blocked(w, editing.Value, x, y)) return;
         orig(self, x, y, fail, effectOnly, noItem);
     }
 
-    private void Wall(On.Terraria.WorldGenSystemContext.orig_KillWall orig, WorldGenSystemContext self,
+    void LazyAPI.IRegionHandlers.Wall(On.Terraria.WorldGenSystemContext.orig_KillWall orig, WorldGenSystemContext self,
         int x, int y, bool fail)
     {
         if (self.root is ServerContext w && w.IsRunning && Blocked(w, editing.Value, x, y)) return;
@@ -72,13 +42,13 @@ public sealed partial class HousePlugin
     private bool Blocked(ServerContext world, TSPlayer? actor, int x, int y) =>
         running && world.Main.ActiveWorldFileData != null && book.At(Id(world), x, y) is { } h && !MayEdit(h, actor, world);
 
-    private void OnBuild(PlayerHasBuildPermissionEventArgs e)
+    void LazyAPI.IRegionHandlers.OnBuild(PlayerHasBuildPermissionEventArgs e)
     {
         if (e.Player.RealPlayer && e.Player.GetCurrentServer() is { } world && Blocked(world, e.Player, e.X, e.Y))
             e.Result = PermissionHookResult.Denied; // never grant over spawn, TShock regions or other plugins
     }
 
-    private void Tile(ref ReceivePacketEvent<TileChange> e)
+    void LazyAPI.IRegionHandlers.Tile(ref ReceivePacketEvent<TileChange> e)
     {
         var world = e.Server;
         int index = e.Who, x = e.Packet.Position.X, y = e.Packet.Position.Y;
@@ -108,7 +78,7 @@ public sealed partial class HousePlugin
         p.SendTileSquareCentered(x, y, 4);
     }
 
-    private void Square(ref ReceivePacketEvent<TileSquare> e)
+    void LazyAPI.IRegionHandlers.Square(ref ReceivePacketEvent<TileSquare> e)
     {
         var data = e.Packet.Data;
         var world = e.Server;
@@ -123,33 +93,33 @@ public sealed partial class HousePlugin
         p?.SendTileSquareCentered(x, y, 8);
     }
 
-    private void Door(ref ReceivePacketEvent<ChangeDoor> e)
+    void LazyAPI.IRegionHandlers.Door(ref ReceivePacketEvent<ChangeDoor> e)
     {
         if (!Blocked(e.Server, TShock.Players[e.Who], e.Packet.Position.X, e.Packet.Position.Y)) return;
         e.HandleMode = PacketHandleMode.Cancel;
         e.StopPropagation = true;
         TShock.Players[e.Who]?.SendTileSquareCentered(e.Packet.Position.X, e.Packet.Position.Y, 8);
     }
-    private void Switch(ref ReceivePacketEvent<HitSwitch> e)
+    void LazyAPI.IRegionHandlers.Switch(ref ReceivePacketEvent<HitSwitch> e)
     {
         if (!Blocked(e.Server, TShock.Players[e.Who], e.Packet.Position.X, e.Packet.Position.Y)) return;
         e.HandleMode = PacketHandleMode.Cancel;
         e.StopPropagation = true;
     }
-    private void Liquid(ref ReceivePacketEvent<LiquidUpdate> e)
+    void LazyAPI.IRegionHandlers.Liquid(ref ReceivePacketEvent<LiquidUpdate> e)
     {
         if (!Blocked(e.Server, TShock.Players[e.Who], e.Packet.TileX, e.Packet.TileY)) return;
         e.HandleMode = PacketHandleMode.Cancel;
         e.StopPropagation = true;
         TShock.Players[e.Who]?.SendTileSquareCentered(e.Packet.TileX, e.Packet.TileY, 4);
     }
-    private void ChestOpen(ref ReceivePacketEvent<RequestChestOpen> e)
+    void LazyAPI.IRegionHandlers.ChestOpen(ref ReceivePacketEvent<RequestChestOpen> e)
     {
         if (!Blocked(e.Server, TShock.Players[e.Who], e.Packet.Position.X, e.Packet.Position.Y)) return;
         e.HandleMode = PacketHandleMode.Cancel;
         e.StopPropagation = true;
     }
-    private void ChestItem(ref ReceivePacketEvent<SyncChestItem> e)
+    void LazyAPI.IRegionHandlers.ChestItem(ref ReceivePacketEvent<SyncChestItem> e)
     {
         int i = e.Packet.ChestSlot;
         var chests = e.Server.Main.chest;

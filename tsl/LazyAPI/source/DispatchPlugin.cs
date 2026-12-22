@@ -15,22 +15,29 @@ public abstract class DispatchPlugin<T> : BasePlugin where T : class
     private protected abstract void Install();
     private protected abstract void Uninstall();
     protected abstract T CreateHandlers();
+    protected virtual bool CanRetire() => true;
+    protected virtual void Configure(IPluginConfigRegistrar registrar) { }
     protected virtual void ValidateExisting() { }
     protected virtual void InitializeStorage() { }
 
-    public sealed override Task InitializeAsync(IPluginConfigRegistrar registrar,
+    protected virtual bool WaitFor(string name) => false;
+
+    public sealed override async Task InitializeAsync(IPluginConfigRegistrar registrar,
         ImmutableArray<PluginInitInfo> previous, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        foreach (var init in previous)
+            if (WaitFor(init.Plugin.Name)) await init.InitializationTask;
+        cancellationToken.ThrowIfCancellationRequested();
+        Configure(registrar);
         InitializeStorage();
         Publish(Guid.Empty, Guid.NewGuid());
-        return Task.CompletedTask;
     }
 
     private void Publish(Guid old, Guid next)
     {
         var callbacks = CreateHandlers();
-        Slot.Publish(old, next, callbacks, Install);
+        Slot.Publish(old, next, callbacks, Install, CanRetire);
         handlers = callbacks;
         id = next;
     }
@@ -61,6 +68,7 @@ public abstract class DispatchPlugin<T> : BasePlugin where T : class
         var owner = ReadId(context.Envelope, "owner");
         if (owner == ReadId(context.Envelope, "next") || !Slot.Idle(owner))
             return Task.FromResult(HotReloadPrepareResult.Reject(HotReloadReasonCode.RejectedByNew, "插件运行状态已改变。"));
+        Configure(context.ConfigRegistrar);
         ValidateExisting();
         return Task.FromResult(HotReloadPrepareResult.Success());
     }
@@ -79,7 +87,7 @@ public abstract class DispatchPlugin<T> : BasePlugin where T : class
     {
         if (ReadId(context.Envelope, "owner") != id || handlers is null)
             throw new InvalidOperationException("回退实例已经变更。");
-        Slot.Restore(id, ReadId(context.Envelope, "next"), handlers);
+        Slot.Restore(id, ReadId(context.Envelope, "next"), handlers, CanRetire);
         return Task.FromResult(HotReloadAbortResult.Success());
     }
 

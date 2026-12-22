@@ -1,7 +1,7 @@
 {
   "配置版本": 2,
   "启用插件": true,
-  "建筑目录": "config/TShockAPI/TileHelper/buildings",
+  "建筑目录": "Data/TileHelper/buildings",
   "保护建筑区域": true,
   "全局偏移": { "X坐标": 0, "Y坐标": 0 },
   "自动贴建筑": {

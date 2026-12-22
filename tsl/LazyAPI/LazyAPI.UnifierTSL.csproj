@@ -2,10 +2,12 @@
   <Import Project="UtslReferences.props" />
   <PropertyGroup>
     <AssemblyName>LazyAPI</AssemblyName>
-    <Version>1.1.2</Version>
+    <Version>1.1.3</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HouseRegion" />
+    <Compile Include="../HouseRegion/Book.cs" Link="source/HouseBook.cs" />
     <Compile Include="source/**/*.cs" Exclude="source/obj/**;source/bin/**" />
     <EmbeddedResource Include="../../tshock/LazyAPI/i18n/zh-CN.po" LogicalName="i18n.zh-CN.po" WithCulture="false" />
   </ItemGroup>

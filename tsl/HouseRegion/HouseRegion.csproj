@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../LazyAPI/UtslReferences.props"/>
-  <PropertyGroup><Version>1.0.0</Version></PropertyGroup>
+  <PropertyGroup><Version>1.0.1</Version></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../EdgeStitch/EdgeStitch.csproj" Private="false" />
-    <Compile Remove="tests/**/*.cs" />
+    <ProjectReference Include="../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" />
+    <Compile Remove="tests/**/*.cs;Book.cs" />
     <EmbeddedResource Include="manifest.json" />
   </ItemGroup>
 </Project>

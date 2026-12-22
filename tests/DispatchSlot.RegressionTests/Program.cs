@@ -13,6 +13,23 @@ static void Reject(Action change, string message)
     throw new Exception(message);
 }
 
+var guarded = new DispatchSlot<string>();
+var previous = Guid.NewGuid();
+var next = Guid.NewGuid();
+bool pending = false;
+guarded.Publish(Guid.Empty,previous,"live",()=>{},()=>!pending);
+Check(guarded.Idle(previous),"router initially idle");
+pending=true;
+Reject(()=>guarded.Publish(previous,next,"new",()=>{}),"transfer scheduled between prepare and publish");
+Check(!guarded.Idle(previous),"pending route blocks export");
+pending=false;
+Check(guarded.Enter()=="live","admit current callback");
+try { Reject(()=>guarded.Publish(previous,next,"new",()=>{}),"callback overlaps publication"); }
+finally { guarded.Exit(); }
+guarded.Publish(previous,next,"new",()=>{},()=>true);
+guarded.Restore(previous,next,"live",()=>!pending);
+pending=true;
+Check(!guarded.Idle(previous),"restore reinstates pending check");
 var slot = new DispatchSlot<string>();
 var initial = Guid.NewGuid();
 var candidate = Guid.NewGuid();

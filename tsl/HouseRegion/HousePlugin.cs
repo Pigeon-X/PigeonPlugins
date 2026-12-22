@@ -12,56 +12,30 @@ using UnifierTSL.Servers;
 
 namespace HouseRegion;
 
-[PluginMetadata("HouseRegion", "1.0.0", "Pigeon-X", "生存三图圈地保护、成员与跨图回家")]
-public sealed partial class HousePlugin : BasePlugin
+[PluginMetadata("HouseRegion", "1.0.1", "Pigeon-X", "生存三图圈地保护、成员与跨图回家")]
+public sealed partial class HousePlugin : LazyAPI.RegionDispatch, LazyAPI.IRegionHandlers, IHotReloadPlugin
 {
-    private Book book = null!;
-    private volatile bool running;
+    private Book book => SharedBook ?? throw new InvalidOperationException("房屋记录未加载");
+    private int queued;
+    private bool running => Slot.IsCurrent(this);
     private readonly ConcurrentDictionary<int, Selection> selections = new();
     private sealed record Selection(TSPlayer Actor, int Account, Guid World, int Next = 0,
         Point? First = null, Point? Second = null, bool Inspect = false);
-    private Command command = null!;
     public override int InitializationOrder => TShock.Order + 3;
-
-    public override async Task InitializeAsync(IPluginConfigRegistrar registrar,
-        ImmutableArray<PluginInitInfo> priorInitializations, CancellationToken cancellationToken = default)
-    {
-        foreach (var init in priorInitializations)
-            if (init.Plugin.Name is "TShock" or "EdgeStitch") await init.InitializationTask;
-        string path = Path.Combine(TShock.SavePath, "HouseRegion");
-        Directory.CreateDirectory(path);
-        book = new Book(Path.Combine(path, "houses.json"));
-        command = new Command(Handle, "h", "house") { AllowServer = false, HelpText = "三图房屋帮助 /h help" };
-        Commands.ChatCommands.Add(command);
-        UnifierApi.EventHub.Coordinator.PostServerTransfer.Register(Changed, HandlerPriority.Normal);
-        UnifierApi.EventHub.Netplay.LeaveEvent.Register(Left, HandlerPriority.Normal);
-        Bind();
-        running = true;
-        TShock.Log.Info($"[HouseRegion] 三图房屋 {book.All.Count()} 处，每人 3 处，宽高各 10～120 格。");
-    }
-
-    public override ValueTask DisposeAsync(bool disposing)
-    {
-        if (disposing && running)
-        {
-            running = false;
-            Unbind();
-            UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(Changed);
-            UnifierApi.EventHub.Netplay.LeaveEvent.UnRegister(Left);
-            Commands.ChatCommands.Remove(command);
-            selections.Clear();
-        }
-        return ValueTask.CompletedTask;
-    }
-    private void Changed(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> e) => selections.TryRemove(e.Content.Who, out _);
-    private void Left(ref ReadonlyNoCancelEventArgs<LeaveEvent> e) => selections.TryRemove(e.Content.Who, out _);
+    protected override LazyAPI.IRegionHandlers CreateHandlers() => this;
+    // EdgeTransferManager resolves pending landings for up to eight seconds.
+    private long lastTravel = -9000;
+    protected override bool CanRetire() => Volatile.Read(ref queued) == 0 && selections.IsEmpty &&
+        Environment.TickCount64 - Interlocked.Read(ref lastTravel) > 8000;
+    void LazyAPI.IRegionHandlers.Changed(ref ReadonlyNoCancelEventArgs<PostServerTransferEvent> e) => selections.TryRemove(e.Content.Who, out _);
+    void LazyAPI.IRegionHandlers.Left(ref ReadonlyNoCancelEventArgs<LeaveEvent> e) => selections.TryRemove(e.Content.Who, out _);
     private static Guid Id(ServerContext world) => world.Main.ActiveWorldFileData.UniqueId;
     private static bool Admin(TSPlayer actor) => actor.HasPermission("house.admin");
     private static bool Ready(TSPlayer actor, ServerContext world) =>
         actor.Active && actor.IsLoggedIn && actor.Account?.ID > 0 && !actor.TPlayer.dead &&
         TShock.Players[actor.Index] == actor && actor.GetCurrentServer() == world && WorldTravel.Mainland(world);
 
-    private void Handle(CommandArgs args)
+    void LazyAPI.IRegionHandlers.Handle(CommandArgs args)
     {
         var player = args.Player;
         if (!running || player == null || !player.RealPlayer) return;
@@ -79,7 +53,13 @@ public sealed partial class HousePlugin : BasePlugin
                 player.SendErrorMessage("房屋操作未完成，请稍后重试。");
             }
         }
-        if (world.Dispatcher.CheckAccess()) Execute(); else world.Dispatcher.Post(Execute);
+        if (world.Dispatcher.CheckAccess()) Execute();
+        else
+        {
+            Interlocked.Increment(ref queued);
+            try { world.Dispatcher.Post(() => { try { Execute(); } finally { Interlocked.Decrement(ref queued); } }); }
+            catch { Interlocked.Decrement(ref queued); throw; }
+        }
     }
 
     private void Run(TSPlayer player, ServerContext world, string[] args)
@@ -194,6 +174,7 @@ public sealed partial class HousePlugin : BasePlugin
                     WorldTravel.Mainland(w) && w.Name == house.Map && Id(w) == house.World);
                 if (target == null || !WorldTravel.Go(player, target, (w, p) => Landing(w, p, house, account)))
                     Say("目标地图未就绪或正在切换，请稍后重试。");
+                else Interlocked.Exchange(ref lastTravel, Environment.TickCount64);
                 return;
             default: Say("输入 /h help 查看房屋指令。"); return;
         }
