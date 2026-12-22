@@ -10,11 +10,16 @@ using UnifierTSL.Plugins;
 
 namespace TeleportRequest;
 
-[PluginMetadata("TeleportRequest", "1.2.0", "MarioE, Dr.Toxic, 肝帝熙恩", "传送前需要被传送者接受或拒绝请求")]
+[PluginMetadata("TeleportRequest", "1.2.1", "MarioE, Dr.Toxic, 肝帝熙恩", "传送前需要被传送者接受或拒绝请求")]
 public sealed partial class TeleportRequestPlugin : BasePlugin
 {
-    private readonly bool[] _autoDeny = new bool[256];
-    private readonly bool[] _autoAccept = new bool[256];
+    // A reused slot must never inherit another player's automatic consent.
+    private const string PreferenceKey = "TeleportRequest.Preference.v1";
+    private static int Preference(TSPlayer player)
+    {
+        var entry = player.GetData<Tuple<object, int>>(PreferenceKey);
+        return player.IsLoggedIn && entry != null && ReferenceEquals(entry.Item1, player.Account) ? entry.Item2 : 0;
+    }
     private sealed record Request(TSPlayer Sender, TSPlayer Target,
         bool Here, long Interval, long Expires)
     {
@@ -70,9 +75,17 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
     }
 
     public override Task ShutdownAsync(CancellationToken cancellationToken = default)
+        => Detach(checkBusy: true);
+
+    private Task Detach(bool checkBusy)
     {
-        if (!_running) return Task.CompletedTask;
-        _running = false;
+        lock (_gate)
+        {
+            if (!_running) return Task.CompletedTask;
+            // A command can start between export and commit. Reject before removing any hooks.
+            if (checkBusy && !CanSwitch()) throw new InvalidOperationException(Busy);
+            _running = false;
+        }
         UnifierApi.EventHub.Netplay.SocketResetEvent.UnRegister(OnReset);
         UnifierApi.EventHub.Coordinator.PostServerTransfer.UnRegister(OnTransfer);
         PlayerHooks.PlayerLogout -= OnPlayerLogout;
@@ -81,14 +94,12 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
         UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnUpdate);
         PublishCommands([]);
         lock (_gate) { _incoming.Clear(); _poll.Clear(); }
-        Array.Clear(_autoDeny);
-        Array.Clear(_autoAccept);
 
         return Task.CompletedTask;
     }
 
     public override ValueTask DisposeAsync(bool disposing) =>
-        disposing ? new ValueTask(ShutdownAsync()) : ValueTask.CompletedTask;
+        disposing ? new ValueTask(Detach(checkBusy: false)) : ValueTask.CompletedTask;
 
     private void RegisterCommands()
     {
@@ -197,13 +208,27 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
     private void ClearPlayer(int index)
     {
         if ((uint)index >= 256) return;
-        _autoDeny[index] = false;
-        _autoAccept[index] = false;
+        GetPlayer(index)?.RemoveData(PreferenceKey);
         lock (_gate) { _incoming.Remove(index); RemoveSender(index); }
     }
 
-    private void TPA(CommandArgs e) => RequestTransfer(e, false);
-    private void TPAHere(CommandArgs e) => RequestTransfer(e, true);
+    private void Execute(CommandArgs args, Action<CommandArgs> run)
+    {
+        lock (_gate)
+        {
+            if (!_running || !ReferenceEquals(GetPlayer(args.Player.Index), args.Player)) return;
+            Interlocked.Increment(ref _inFlight);
+        }
+        try { run(args); }
+        finally { Interlocked.Decrement(ref _inFlight); }
+    }
+
+    private void TPA(CommandArgs e) => Execute(e, a => RequestTransfer(a, false));
+    private void TPAHere(CommandArgs e) => Execute(e, a => RequestTransfer(a, true));
+    private void TPAccept(CommandArgs e) => Execute(e, Accept);
+    private void TPDeny(CommandArgs e) => Execute(e, Deny);
+    private void TPAutoAccept(CommandArgs e) => Execute(e, a => Toggle(a.Player, 1));
+    private void TPAutoDeny(CommandArgs e) => Execute(e, a => Toggle(a.Player, -1));
 
     private void RequestTransfer(CommandArgs e, bool here)
     {
@@ -230,7 +255,7 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
         long now = Environment.TickCount64;
         var request = new Request(sender, target, here, interval,
             now + (config.TimeoutCount + 1L) * interval) { Next = now + interval };
-        if ((target.TPAllow && _autoAccept[target.Index]) || HasOverride(sender))
+        if ((target.TPAllow && Preference(target) == 1) || HasOverride(sender))
         {
             TeleportAndNotify(request, automatic: true);
             return;
@@ -260,7 +285,7 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
         return null;
     }
 
-    private void TPAccept(CommandArgs e)
+    private void Accept(CommandArgs e)
     {
         if (!_running) return;
         var r = Take(e.Player);
@@ -268,7 +293,7 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
         TeleportAndNotify(r, automatic: false);
     }
 
-    private void TPDeny(CommandArgs e)
+    private void Deny(CommandArgs e)
     {
         if (!_running) return;
         var r = Take(e.Player);
@@ -277,30 +302,25 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
         r.Sender.SendErrorMessage($"玩家[{e.Player.Name}]拒绝你的传送请求。");
     }
 
-    private void TPAutoDeny(CommandArgs e)
+    private void Toggle(TSPlayer player, int mode)
     {
-        if (!_running) return;
-        if (_autoAccept[e.Player.Index])
+        lock (_gate)
         {
-            e.Player.SendErrorMessage("请先解除自动接受传送。");
-            return;
+            if (!player.IsLoggedIn || player.Account == null)
+            {
+                player.SendErrorMessage("请先登录再设置自动传送。");
+                return;
+            }
+            int current = Preference(player);
+            if (current == -mode)
+            {
+                player.SendErrorMessage(mode == 1 ? "请先解除自动拒绝传送。" : "请先解除自动接受传送。");
+                return;
+            }
+            if (current == mode) player.RemoveData(PreferenceKey);
+            else player.SetData(PreferenceKey, Tuple.Create((object)player.Account, mode));
+            player.SendInfoMessage($"{(current == mode ? "解除" : "启用")}自动{(mode == 1 ? "接受" : "拒绝")}传送请求。");
         }
-
-        _autoDeny[e.Player.Index] = !_autoDeny[e.Player.Index];
-        e.Player.SendInfoMessage($"{(_autoDeny[e.Player.Index] ? "启用" : "解除")}自动拒绝传送请求。");
-    }
-
-    private void TPAutoAccept(CommandArgs e)
-    {
-        if (!_running) return;
-        if (_autoDeny[e.Player.Index])
-        {
-            e.Player.SendErrorMessage("请先解除自动拒绝传送。");
-            return;
-        }
-
-        _autoAccept[e.Player.Index] = !_autoAccept[e.Player.Index];
-        e.Player.SendInfoMessage($"{(_autoAccept[e.Player.Index] ? "启用" : "解除")}自动接受传送请求。");
     }
 
     private bool TryFindTarget(CommandArgs e, bool here, out TSPlayer target)
@@ -330,7 +350,7 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
 
     private bool CanTeleportTo(TSPlayer source, TSPlayer target)
     {
-        return (target.TPAllow && !_autoDeny[target.Index]) || HasOverride(source);
+        return (target.TPAllow && Preference(target) != -1) || HasOverride(source);
     }
 
     private static bool HasOverride(TSPlayer player)
@@ -354,7 +374,7 @@ public sealed partial class TeleportRequestPlugin : BasePlugin
         var position = destination.TPlayer.position;
         bool Valid() => _running && request.Current && Linked(request.From.World, request.To.World) && CanTeleportTo(sender, target)
             && sender.HasPermission("tprequest.tpat")
-            && (automatic ? _autoAccept[target.Index] || HasOverride(sender) : target.HasPermission("tprequest.gettpr"));
+            && (automatic ? Preference(target) == 1 || HasOverride(sender) : target.HasPermission("tprequest.gettpr"));
         bool Live() => _running && request.From.Connected && request.To.Connected;
         Interlocked.Increment(ref _inFlight);
         int finished = 0;
