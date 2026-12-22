@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="source/**/*.cs" />
+    <Compile Include="../Shared/LiveRegistration.cs" Link="LiveRegistration.cs" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>

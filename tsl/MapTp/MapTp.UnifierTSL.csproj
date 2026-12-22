@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>MapTp</AssemblyName>
+    <DefineConstants>$(DefineConstants);MAPTP_LIVE</DefineConstants>
     <RootNamespace>MapTeleport</RootNamespace>
     <OutputType>Library</OutputType>
     <TargetFramework>net9.0</TargetFramework>
@@ -16,8 +17,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="source/**/*.cs" />
+    <Compile Include="../Shared/LiveRegistration.cs" Link="LiveRegistration.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(UtslReferenceDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="TShockAPI"><HintPath>$(TShockReferenceDir)/TShockAPI.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnifierTSL"><HintPath>$(UtslReferenceDir)/UnifierTSL.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="OTAPI"><HintPath>$(UtslReferenceDir)/OTAPI.dll</HintPath><Private>false</Private></Reference>

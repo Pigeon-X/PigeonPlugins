@@ -17,11 +17,13 @@ using UnifierTSL.PluginService;
 using UnifierTSL.Plugins;
 using UnifierTSL.Surface.Hosting;
 
+[assembly: System.Reflection.AssemblyVersion("2026.12.22.1")]
+
 namespace UserCheck;
 
 [ApiVersion(2, 1)]
-[PluginMetadata("HelpPlus", "2026.12.21.1", "Cai, 羽学", "更好的Help / UTSL 指令目录")]
-public class HelpPlus : TerrariaPlugin
+[PluginMetadata("HelpPlus", "2026.12.22.1", "Cai, 羽学", "更好的Help / UTSL 指令目录")]
+public partial class HelpPlus : TerrariaPlugin
 {
     private readonly Command _command = new(Help, "帮助", "helpplus", "?") { HelpText = "按权限查看完整指令目录" };
 
@@ -39,7 +41,7 @@ public class HelpPlus : TerrariaPlugin
     public override string Author => "Cai, 羽学";
     public override string Description => GetString("更好的Help");
     public override string Name => System.Reflection.Assembly.GetExecutingAssembly().GetName().Name!;
-    public override Version Version => new(2026, 12, 21, 1);
+    public override Version Version => new(2026, 12, 22, 1);
 
     private static string GetString(string text) => text;
     private static string GetString(string text, params object[] args) => string.Format(text, args);
@@ -47,11 +49,19 @@ public class HelpPlus : TerrariaPlugin
 
     public override void Initialize()
     {
-        GeneralHooks.ReloadEvent += GeneralHooks_ReloadEvent;
-        Commands.ChatCommands.Add(this._command);
-        UnifierTSL.UnifierApi.EventHub.Chat.MessageEvent.Register(OnHelpMessage, HandlerPriority.Higher);
-        TShock.Log.Info("[HelpPlus] UTSL 2026.12.21.1 统一指令目录已启用（legacy + declarative + endpoint）");
         Config.Read();
+        Attach();
+    }
+
+    private int attached;
+    private void Attach()
+    {
+        if (Interlocked.Exchange(ref attached, 1) != 0) return;
+        Volatile.Write(ref _checked, 0);
+        GeneralHooks.ReloadEvent += GeneralHooks_ReloadEvent;
+        PublishHelpCommand(true);
+        UnifierTSL.UnifierApi.EventHub.Chat.MessageEvent.Register(OnHelpMessage, HandlerPriority.Higher);
+        TShock.Log.Info("[HelpPlus] UTSL 2026.12.22.1 统一指令目录已启用（legacy + declarative + endpoint）");
 
         UnifierTSL.UnifierApi.EventHub.Game.PostUpdate.Register(FirstUpdate, HandlerPriority.Lowest);
         UnifierTSL.UnifierApi.EventHub.Game.IdleUpdate.Register(FirstUpdate, HandlerPriority.Lowest);
@@ -1009,14 +1019,26 @@ public class HelpPlus : TerrariaPlugin
         return $"[c/508DC8:（{value}）]";
     }
 
+    // Readers can be enumerating the previous command list in another world.
+    private void PublishHelpCommand(bool add)
+    {
+        while (true)
+        {
+            var old = Volatile.Read(ref Commands.ChatCommands);
+            var updated = old.Where(command => !ReferenceEquals(command, _command)).ToList();
+            if (add) updated.Add(_command);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref Commands.ChatCommands, updated, old), old)) return;
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && Interlocked.Exchange(ref attached, 0) != 0)
         {
             Interlocked.Exchange(ref _checked, 1);
             UnifierTSL.UnifierApi.EventHub.Game.PostUpdate.UnRegister(FirstUpdate);
             UnifierTSL.UnifierApi.EventHub.Game.IdleUpdate.UnRegister(FirstUpdate);
-            Commands.ChatCommands.Remove(_command);
+            PublishHelpCommand(false);
             GeneralHooks.ReloadEvent -= GeneralHooks_ReloadEvent;
             UnifierTSL.UnifierApi.EventHub.Chat.MessageEvent.UnRegister(OnHelpMessage);
         }

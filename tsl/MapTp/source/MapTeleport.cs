@@ -12,29 +12,41 @@ using UnifierTSL.Plugins;
 using UnifierTSL.PluginService;
 using TShockAPI;
 
+[assembly: System.Reflection.AssemblyVersion("1.0.6")]
+
 namespace MapTeleport;
 
-[PluginMetadata("MapTp", "1.0.5", "Nova4334 / UnifierTSL port", "允许玩家传送到地图上的选定位置")]
-public sealed class MapTeleport : BasePlugin
+[PluginMetadata("MapTp", "1.0.6", "Nova4334 / UnifierTSL port", "允许玩家传送到地图上的选定位置")]
+public sealed partial class MapTeleport : BasePlugin
 {
     public const string ALLOWED = "maptp.noclip";
     public const string ALLOWEDSOLIDS = "maptp";
 
     public override Task InitializeAsync(IPluginConfigRegistrar configRegistrar, ImmutableArray<PluginInitInfo> priorInitializations, CancellationToken cancellationToken = default)
     {
-        NetPacketHandler.ProcessPacketEvent.Register(OnPacket, HandlerPriority.High);
+        Attach();
         TShock.Log.Info("[MapTp] UnifierTSL 版已加载。");
         return Task.CompletedTask;
     }
 
+    private int attached;
+
+    private void Attach()
+    {
+        if (Interlocked.Exchange(ref attached, 1) == 0)
+            NetPacketHandler.ProcessPacketEvent.Register(OnPacket, HandlerPriority.High);
+    }
+
     public override Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
-        NetPacketHandler.ProcessPacketEvent.UnRegister(OnPacket);
+        if (Interlocked.Exchange(ref attached, 0) != 0)
+            NetPacketHandler.ProcessPacketEvent.UnRegister(OnPacket);
         return Task.CompletedTask;
     }
 
-    private static void OnPacket(ref ReadonlyEventArgs<ProcessPacketEvent> args)
+    private void OnPacket(ref ReadonlyEventArgs<ProcessPacketEvent> args)
     {
+        if (Volatile.Read(ref attached) == 0) return;
         var evt = args.Content;
         if (evt.EventType != ProcessPacketEventType.BeforeOriginalProcess)
             return;
