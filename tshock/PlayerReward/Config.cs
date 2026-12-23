@@ -6,9 +6,9 @@ namespace PlayerReward;
 public sealed class PlayerRewardConfig
 {
     public string Hint1 { get; set; } = "各个礼包的名字需唯一，不可重复";
-    public string Hint2 { get; set; } = "Item格式为 'ID*数量*前缀' ";
-    public string Hint3 { get; set; } = "ExecuteCommands 中可以使用 {name} 和 {account} 占位符";
-    public string Hint4 { get; set; } = "IsHardMode=true 的礼包只会在困难模式出现";
+    public string Hint2 { get; set; } = "物品格式为 物品编号*数量*前缀";
+    public string Hint3 { get; set; } = "执行指令中可用 {name} 代表玩家名，{account} 代表账号名";
+    public string Hint4 { get; set; } = "开启“仅困难模式”后，礼包只在困难模式出现";
 
     public List<RewardPackConfig> PlayerPacks { get; set; } = new();
     public List<RewardPackConfig> SponsorPacks { get; set; } = new();
@@ -19,7 +19,7 @@ public sealed class PlayerRewardConfig
 
 public sealed class RewardPackConfig
 {
-    public string Name { get; set; } = "Unique Player Pack Name";
+    public string Name { get; set; } = "唯一礼包名称";
     public List<string> Groups { get; set; } = new();
     public List<string> Items { get; set; } = new();
     public List<string> ExecuteCommands { get; set; } = new();
@@ -95,7 +95,11 @@ public sealed class RewardCatalog
         PlayerRewardConfig? config;
         try
         {
-            config = JsonSerializer.Deserialize<PlayerRewardConfig>(File.ReadAllText(path), JsonOptions);
+            var text = File.ReadAllText(path);
+#if UTSL_LOCALIZED
+            text = UnifierTSL.Plugins.ChineseJson.Read("reward", text);
+#endif
+            config = JsonSerializer.Deserialize<PlayerRewardConfig>(text, JsonOptions);
         }
         catch (Exception ex)
         {
@@ -165,14 +169,23 @@ public sealed class RewardCatalog
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+#if UTSL_LOCALIZED
+        using var reader = new StreamReader(stream);
+        File.WriteAllText(path, UnifierTSL.Plugins.ChineseJson.Write("reward", reader.ReadToEnd()));
+#else
         using var file = File.Create(path);
         stream.CopyTo(file);
+#endif
     }
 
     public static void Save(PlayerRewardConfig config, string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(config, JsonOptions));
+        var text = JsonSerializer.Serialize(config, JsonOptions);
+#if UTSL_LOCALIZED
+        text = UnifierTSL.Plugins.ChineseJson.Write("reward", text);
+#endif
+        File.WriteAllText(path, text);
     }
 
     public static IReadOnlyList<RuntimePack> Filter(

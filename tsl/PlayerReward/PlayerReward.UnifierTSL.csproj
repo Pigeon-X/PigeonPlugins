@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../LazyAPI/UtslReferences.props" />
   <PropertyGroup>
+    <DefineConstants>$(DefineConstants);UTSL_LOCALIZED</DefineConstants>
     <AssemblyName>PlayerReward</AssemblyName>
     <Version>2.0.3</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

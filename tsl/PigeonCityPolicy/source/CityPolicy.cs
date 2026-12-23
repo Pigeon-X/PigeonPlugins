@@ -29,7 +29,7 @@ public sealed partial class CityPolicy : LazyAPI.CityHooks, IHotReloadPlugin
         new { world, worlds = worlds.Order(StringComparer.Ordinal), restrictInteractions });
     protected override void LoadCandidate()
     {
-        var settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));
+        var settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(ChineseJson.Read("policy", File.ReadAllText(path)));
         if (string.IsNullOrWhiteSpace(settings?.World)) throw new InvalidDataException("主城世界为空，保留运行版。");
         Apply(settings);
     }

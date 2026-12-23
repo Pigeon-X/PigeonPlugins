@@ -4,6 +4,7 @@ using LazyAPI.Utility;
 
 namespace ProgressBag;
 
+[Newtonsoft.Json.JsonConverter(typeof(AwardConverter))]
 public class Award
 {
     public int netID = 22;
@@ -11,6 +12,35 @@ public class Award
     public int prefix = 0;
 
     public int stack = 99;
+}
+
+internal sealed class AwardConverter : Newtonsoft.Json.JsonConverter<Award>
+{
+    public override Award ReadJson(Newtonsoft.Json.JsonReader reader, Type objectType, Award? existingValue,
+        bool hasExistingValue, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        var obj = Newtonsoft.Json.Linq.JObject.Load(reader, new Newtonsoft.Json.Linq.JsonLoadSettings {
+            DuplicatePropertyNameHandling = Newtonsoft.Json.Linq.DuplicatePropertyNameHandling.Error
+        });
+        int Number(string old, string name, int fallback)
+        {
+            if (obj[old] != null && obj[name] != null) throw new InvalidDataException("重复的礼包字段：" + name);
+            var value = obj[name] ?? obj[old];
+            return value == null ? fallback : value.Type == Newtonsoft.Json.Linq.JTokenType.Integer
+                ? (int)value : throw new InvalidDataException("礼包字段必须是整数：" + name);
+        }
+        return new Award { netID=Number("netID","物品编号",22), prefix=Number("prefix","前缀编号",0), stack=Number("stack","数量",99) };
+    }
+
+    public override void WriteJson(Newtonsoft.Json.JsonWriter writer, Award? item, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        if (item == null) { writer.WriteNull(); return; }
+        writer.WriteStartObject();
+        writer.WritePropertyName("物品编号"); writer.WriteValue(item.netID);
+        writer.WritePropertyName("前缀编号"); writer.WriteValue(item.prefix);
+        writer.WritePropertyName("数量"); writer.WriteValue(item.stack);
+        writer.WriteEndObject();
+    }
 }
 
 public class Bag
