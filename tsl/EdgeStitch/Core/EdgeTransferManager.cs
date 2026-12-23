@@ -408,13 +408,8 @@ public sealed partial class EdgeTransferManager : IWorldTeleport
     ];
     public List<string> Validate(bool includeRuntime = true)
     {
-        List<string> warnings = [];
-        if (Config.WorldChain.Count < 2 || Config.WorldChain.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Config.WorldChain.Count) warnings.Add("世界链不足或存在重复名称。");
-        if (Config.SyncEnabled
-            && (Config.WorldChain.Count != 3 || !string.Equals(Config.WorldChain[1], Config.ReferenceWorld, StringComparison.OrdinalIgnoreCase)))
-            warnings.Add("同步需要西、中、东三个世界，基准世界必须为世界链第二项。");
-        if (Config.TriggerMarginTiles != 0) warnings.Add("本版固定接触触发，旧提前触发余量不再应用。");
-        if (Config.LandingInsetTiles is < 0 or > 1) warnings.Add("落点内缩限定为0–1格。");
+        var warnings = UtslFeatures.Feature.Slot.Current(Config.WorldChain.ToArray(),
+            Config.SyncEnabled, Config.ReferenceWorld, Config.TriggerMarginTiles, Config.LandingInsetTiles);
         if (includeRuntime) foreach (var n in Config.WorldChain)
             if (!UnifiedServerCoordinator.Servers.Any(w => w.IsRunning && string.Equals(w.Name, n, StringComparison.OrdinalIgnoreCase))) warnings.Add(n + " 未运行。");
         return warnings;

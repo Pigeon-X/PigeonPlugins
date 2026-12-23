@@ -3,7 +3,7 @@
     <AssemblyName>CommandTool</AssemblyName>
     <RootNamespace>CommandTool</RootNamespace>
     <OutputType>Library</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

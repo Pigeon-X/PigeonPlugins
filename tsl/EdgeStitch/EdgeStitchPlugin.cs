@@ -23,8 +23,9 @@ namespace EdgeStitch;
 ///     （plr 是客户端索引；必须在源世界的 update 线程上调用）
 /// </summary>
 [PluginMetadata("EdgeStitch", "1.8.0", "Pigeon-X / 星梦", "边界换乘、跨图落点、海螺、三图时间天气和通关同步")]
-public sealed class EdgeStitchPlugin : BasePlugin
+public sealed class EdgeStitchPlugin : BasePlugin, UnifierTSL.Plugins.ILiveFeatureOwner
 {
+    UnifierTSL.Plugins.LiveFeature UnifierTSL.Plugins.ILiveFeatureOwner.Feature => UtslFeatures.Feature.Slot;
     private readonly EdgeTransferManager _manager = new();
     private readonly WorldSync _sync = new();
     private SurvivalHooks? _survival;
