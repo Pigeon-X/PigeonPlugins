@@ -20,10 +20,10 @@ using UnifierTSL.Events.Handlers;
 namespace TileHelper;
 
 #if UTSL
-[PluginMetadata("TileHelper", "1.3.0.0", "棱镜（原版）/ 扩展版", ".sec3 多世界定向建筑存取与区域触发")]
+[PluginMetadata("TileHelper", "1.3.1.0", "棱镜（原版）/ 扩展版", ".sec3 多世界定向建筑存取与区域触发")]
 #endif
 [ApiVersion(2, 1)]
-public class TileHelperPlugin : TerrariaPlugin
+public class TileHelperPlugin : TerrariaPlugin, IHotReloadPlugin
 {
 	private Config _cfg;
 
@@ -39,11 +39,13 @@ public class TileHelperPlugin : TerrariaPlugin
 
 	private RegionTriggerService _region;
 
-	private readonly Dictionary<ServerContext, Guid> _readyWorlds = new();
-	private readonly Dictionary<ServerContext, long> _poll = new();
-	private readonly object _readyGate = new object();
-	private readonly Dictionary<ServerContext, long> _readyRetry = new();
-	private volatile bool _stopped;
+    private static Dictionary<ServerContext, Guid> _readyWorlds => Session.Ready;
+    private static Dictionary<ServerContext, long> _poll => Session.Poll;
+    private static object _readyGate => Session.Gate;
+    private static Dictionary<ServerContext, long> _readyRetry => Session.Retry;
+    private int pending;
+    private bool _stopped => !IsPublished;
+    protected override bool CanRetire() => Volatile.Read(ref pending) == 0 && !CommandRunner.Busy;
 
 	public override string Name => "TileHelper";
 
@@ -51,7 +53,7 @@ public class TileHelperPlugin : TerrariaPlugin
 
 	public override string Description => ".sec3 建筑存取 + 多世界定向自动粘贴 + 偏移坐标 + 拉杆开关 + 区域触发";
 
-	public override Version Version => new Version(1, 3, 0);
+	public override Version Version => new Version(1, 3, 1);
 
 	public TileHelperPlugin(Main game)
 		: base(game)
@@ -62,62 +64,30 @@ public class TileHelperPlugin : TerrariaPlugin
 	public TileHelperPlugin() : this(null!) { }
 #endif
 
-	public override void Initialize()
-	{
-		//IL_0017: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0037: Expected Obj, but got Unknown
-		//IL_0032: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0037: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0047: Expected Obj, but got Unknown
-		//IL_00d9: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00e3: Expected Obj, but got Unknown
-		ReloadAll();
-		Commands.ChatCommands.Add(new Command("tilehelper.command", (CommandDelegate)OnThCommand, new string[2] { "th", "tile" })
-		{
-			HelpText = "/th reload | build [now] [世界名] | worlds | origin [世界名] | offset set <x> <y> | save <区域名> <文件名> | load <文件名> <x> <y> | loadspawn <文件名> <x> <y> <出生X> <出生Y>"
-		});
-		NetPacketHandler.Register<HitSwitch>(OnSwitch, HandlerPriority.Highest);
-		UnifierApi.EventHub.Game.PostUpdate.Register(OnUpdate, HandlerPriority.Lowest);
-		ServerApi.Hooks.ServerJoin.Register((TerrariaPlugin)(object)this, (HookHandler<JoinEventArgs>)OnServerJoin);
-		ServerApi.Hooks.ServerLeave.Register((TerrariaPlugin)(object)this, (HookHandler<LeaveEventArgs>)OnServerLeave);
-		GeneralHooks.ReloadEvent += OnReload;
-		if (!Directory.Exists(_cfg.BuildingFolder))
-		{
-			Directory.CreateDirectory(_cfg.BuildingFolder);
-		}
-#if UTSL
-		_stopped = false;
-		UnifierApi.EventHub.Game.IdleUpdate.Register(OnIdle, HandlerPriority.Lowest);
-#endif
-	}
+    public override void Initialize()
+    {
+        ReloadAll();
+        Directory.CreateDirectory(_cfg.BuildingFolder);
+    }
 
-	protected override void Dispose(bool disposing)
-	{
-		//IL_009c: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00a6: Expected Obj, but got Unknown
-		if (disposing)
-		{
-			_stopped = true;
-			CommandRunner.Invalidate();
-			Commands.ChatCommands.RemoveAll(command => command.CommandDelegate == OnThCommand);
-			UnifierApi.EventHub.Game.IdleUpdate.UnRegister(OnIdle);
-			NetPacketHandler.UnRegister<HitSwitch>(OnSwitch);
-			UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnUpdate);
-			ServerApi.Hooks.ServerJoin.Deregister((TerrariaPlugin)(object)this, (HookHandler<JoinEventArgs>)OnServerJoin);
-			ServerApi.Hooks.ServerLeave.Deregister((TerrariaPlugin)(object)this, (HookHandler<LeaveEventArgs>)OnServerLeave);
-			GeneralHooks.ReloadEvent -= OnReload;
-		}
-		base.Dispose(disposing);
-	}
+    private void ReloadAll()
+    {
+        var config = Config.Load();
+        var state = PluginState.Load();
+        Changed();
+        Session.Config = config;
+        Session.State = state;
+        LoadCandidate();
+        Session.Switches.Clear();
+        Session.Rects.Clear();
+        _region.ResetAllPlayers();
+    }
 
-	private void ReloadAll()
-	{
-		_cfg = Config.Load();
-		_state = PluginState.Load();
-		if (_cd == null)
-		{
-			_cd = new CooldownTracker();
-		}
+    protected override void LoadCandidate()
+    {
+        _cfg = Session.Config;
+        _state = Session.State;
+        _cd = Session.Cooldowns;
 		_offset = new OffsetManager(_cfg, _state);
 		_auto = new AutoBuildService(_cfg, _state, _offset);
 		_switch = new SwitchManager(_cfg, _offset, _cd);
@@ -133,7 +103,7 @@ public class TileHelperPlugin : TerrariaPlugin
 		return TShock.Players[who];
 	}
 
-	private void OnIdle(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
+	protected override void OnIdle(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
 	{
 		if (!_stopped && _cfg.Enable) EnsureWorldReady(args.Content.Server);
 	}
@@ -167,7 +137,7 @@ public class TileHelperPlugin : TerrariaPlugin
 		_region.RebuildAbsoluteRects();
 	}
 
-	private void OnReload(ReloadEventArgs e)
+	protected override void OnReload(ReloadEventArgs e)
 	{
 		lock (_readyGate)
 		{
@@ -183,14 +153,14 @@ public class TileHelperPlugin : TerrariaPlugin
 		}
 	}
 
-	private void OnServerJoin(JoinEventArgs e)
+	protected override void Joined(PlayerPostLoginEventArgs e)
 	{
-		lock (_readyGate) _region.OnJoin(e.Who);
+		lock (_readyGate) _region.OnJoin(e.Player.Index);
 	}
-	private void OnServerLeave(LeaveEventArgs e)
+	protected override void Left(PlayerLogoutEventArgs e)
 	{
-		TSPlayer val = PlayerAt(e.Who);
-		lock (_readyGate) _region.OnLeave(e.Who, ((val != null) ? val.Name : null) ?? "");
+		TSPlayer val = PlayerAt(e.Player.Index);
+		lock (_readyGate) _region.OnLeave(e.Player.Index, ((val != null) ? val.Name : null) ?? "");
 	}
 
 	private static TSPlayer? Actor(ServerContext world, int slot)
@@ -202,7 +172,7 @@ public class TileHelperPlugin : TerrariaPlugin
 		return player;
 	}
 
-	private void OnSwitch(ref ReceivePacketEvent<HitSwitch> args)
+	protected override void OnSwitch(ref ReceivePacketEvent<HitSwitch> args)
 	{
 		var world = args.Server;
 		var player = Actor(world, args.Who);
@@ -221,7 +191,7 @@ public class TileHelperPlugin : TerrariaPlugin
 			if (Ready(world)) _switch.HandleHitSwitch(player, world, x, y);
 	}
 
-	private void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
+	protected override void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
 	{
 		var world = args.Content.Server;
 		if (_stopped || !_cfg.Enable || !TileWorlds.IsReady(world)) return;
@@ -241,17 +211,23 @@ public class TileHelperPlugin : TerrariaPlugin
 		var actor = args.Player;
 		var source = actor?.GetCurrentServer();
 		var identity = world.Main.ActiveWorldFileData.UniqueId;
-		world.Dispatcher.Post(() =>
-		{
+        Interlocked.Increment(ref pending);
+        try { world.Dispatcher.Post(() =>
+        {
+            try
+            {
 			if (_stopped || !TileWorlds.IsReady(world) || identity != world.Main.ActiveWorldFileData.UniqueId) return;
 			if (actor != null && (!ReferenceEquals(PlayerAt(actor.Index), actor) || !actor.ConnectionAlive ||
 				!ReferenceEquals(actor.GetCurrentServer(), source) || !actor.HasPermission("tilehelper.command"))) return;
-			OnThCommand(args);
-		});
+                OnThCommand(args);
+            }
+            finally { Interlocked.Decrement(ref pending); }
+        }); }
+        catch { Interlocked.Decrement(ref pending); throw; }
 		return true;
 	}
 
-	private void OnThCommand(CommandArgs args)
+	protected override void OnThCommand(CommandArgs args)
 	{
 		if (_stopped) return;
 		//IL_012a: Unknown result type (might be due to invalid IL or missing references)

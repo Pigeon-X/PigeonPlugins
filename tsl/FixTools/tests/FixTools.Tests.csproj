@@ -5,7 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../source/FixTools.UnifierTSL.csproj" />
-    <Compile Include="../source/ProgressControl/Countdown.cs" Link="Countdown.cs" />
+    <ProjectReference Include="../../PigeonCityPolicy/source/PigeonCityPolicy.csproj" />
     <Compile Include="../../CommandTool/tests/Fixtures.cs" Link="Fixtures.cs" />
     <Reference Include="MonoMod.RuntimeDetour" HintPath="$(UtslReferenceDir)/MonoMod.RuntimeDetour.dll" />
     <Reference Include="SQLitePCLRaw.batteries_v2;SQLitePCLRaw.core;SQLitePCLRaw.provider.e_sqlite3">

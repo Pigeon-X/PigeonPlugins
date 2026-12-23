@@ -9,7 +9,7 @@ namespace CommandTool;
 
 public sealed partial class CommandToolPlugin
 {
-    private void OnHidden(ref ReadonlyEventArgs<MessageEvent> args)
+    protected override void OnHidden(ref ReadonlyEventArgs<MessageEvent> args)
     {
         if(!_running||args.Handled)return;
         string text=args.Content.Text.Trim();bool allowBare=args.Content.Sender.IsServer;
@@ -149,6 +149,7 @@ public sealed partial class CommandToolPlugin
         }
         PointAdmin(e,actor,state,kind,p,sub,unifiedAdmin);
     }
+
 
     private void ListHere(CommandExecutor e,ToolActor actor)
     {

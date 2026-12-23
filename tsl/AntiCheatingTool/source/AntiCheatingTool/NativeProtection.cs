@@ -14,7 +14,7 @@ public partial class AntiCheatingToolPlugin
     // OTAPI executes blast callbacks synchronously on each world's update thread.
     // Guard only edits from that blast. Combat, drops and normal mining keep their original path.
     [ThreadStatic] private static ServerContext blast;
-    private readonly Dictionary<(int, string, string), long> _lastNotice = new();
+    private readonly Dictionary<(int, string, string), long> _lastNotice = Notices;
 
     private void Notice(ServerContext world, int slot, string action)
     {
@@ -26,34 +26,6 @@ public partial class AntiCheatingToolPlugin
             _lastNotice[key] = now;
         }
         LogInfo($"保护拦截 {world.Name} 玩家槽 {slot} {action}");
-    }
-
-    private void AttachProtection()
-    {
-        ProjectileHooks.ExplodeTiles += Explosion;
-        ProjectileHooks.Kill_ExplodeTiles += OnBlast;
-        ProjectileHooks.Kill_Bombs_DoUsualKillCode += Bomb;
-        ProjectileHooks.CanExplodeTile += CanExplode;
-        WorldHooks.KillTile += KillTile;
-        WorldHooks.KillWall += KillWall;
-        WorldHooks.PlaceTile += PlaceTile;
-        On.Terraria.NPC.StrikeNPC += Strike;
-        NpcHooks.SpawnSkeletron += Skeletron;
-        NpcHooks.SpawnMechQueen += Mech;
-    }
-
-    private void DetachProtection()
-    {
-        ProjectileHooks.ExplodeTiles -= Explosion;
-        ProjectileHooks.Kill_ExplodeTiles -= OnBlast;
-        ProjectileHooks.Kill_Bombs_DoUsualKillCode -= Bomb;
-        ProjectileHooks.CanExplodeTile -= CanExplode;
-        WorldHooks.KillTile -= KillTile;
-        WorldHooks.KillWall -= KillWall;
-        WorldHooks.PlaceTile -= PlaceTile;
-        On.Terraria.NPC.StrikeNPC -= Strike;
-        NpcHooks.SpawnSkeletron -= Skeletron;
-        NpcHooks.SpawnMechQueen -= Mech;
     }
 
     private bool InZone(ServerContext world, int x, int y) =>
@@ -69,7 +41,7 @@ public partial class AntiCheatingToolPlugin
         return building != null && building.InArea(x, y);
     }
 
-    private void Explosion(ProjectileHooks.orig_ExplodeTiles orig, Projectile p, RootContext root, Vector2 center,
+    protected override void Explosion(ProjectileHooks.orig_ExplodeTiles orig, Projectile p, RootContext root, Vector2 center,
         int radius, int minX, int maxX, int minY, int maxY, bool wall, bool hardmodeOres)
     {
         var previous = blast;
@@ -78,7 +50,7 @@ public partial class AntiCheatingToolPlugin
         finally { blast = previous; }
     }
 
-    private void OnBlast(ProjectileHooks.orig_Kill_ExplodeTiles orig, Projectile p, RootContext root)
+    protected override void OnBlast(ProjectileHooks.orig_Kill_ExplodeTiles orig, Projectile p, RootContext root)
     {
         var previous = blast;
         blast = root as ServerContext;
@@ -86,7 +58,7 @@ public partial class AntiCheatingToolPlugin
         finally { blast = previous; }
     }
 
-    private void Bomb(ProjectileHooks.orig_Kill_Bombs_DoUsualKillCode orig, Projectile p, RootContext root)
+    protected override void Bomb(ProjectileHooks.orig_Kill_Bombs_DoUsualKillCode orig, Projectile p, RootContext root)
     {
         var previous = blast;
         blast = root as ServerContext;
@@ -94,7 +66,7 @@ public partial class AntiCheatingToolPlugin
         finally { blast = previous; }
     }
 
-    private bool CanExplode(ProjectileHooks.orig_CanExplodeTile orig, Projectile p, RootContext root, int x, int y, bool hardmodeOres)
+    protected override bool CanExplode(ProjectileHooks.orig_CanExplodeTile orig, Projectile p, RootContext root, int x, int y, bool hardmodeOres)
     {
         if (root is ServerContext world && Protected(world, x, y))
         {
@@ -107,21 +79,21 @@ public partial class AntiCheatingToolPlugin
     private bool BlockEdit(WorldGenSystemContext world, int x, int y) =>
         blast != null && ReferenceEquals(world.root, blast) && Protected(blast, x, y);
 
-    private void KillTile(WorldHooks.orig_KillTile orig, WorldGenSystemContext w, int x, int y, bool fail, bool effect, bool noItem)
+    protected override void KillTile(WorldHooks.orig_KillTile orig, WorldGenSystemContext w, int x, int y, bool fail, bool effect, bool noItem)
     {
         if (!BlockEdit(w, x, y)) orig(w, x, y, fail, effect, noItem);
     }
 
-    private void KillWall(WorldHooks.orig_KillWall orig, WorldGenSystemContext w, int x, int y, bool fail)
+    protected override void KillWall(WorldHooks.orig_KillWall orig, WorldGenSystemContext w, int x, int y, bool fail)
     {
         if (!BlockEdit(w, x, y)) orig(w, x, y, fail);
     }
 
-    private bool PlaceTile(WorldHooks.orig_PlaceTile orig, WorldGenSystemContext w, int x, int y, int type,
+    protected override bool PlaceTile(WorldHooks.orig_PlaceTile orig, WorldGenSystemContext w, int x, int y, int type,
         bool mute, bool forced, int player, int style) =>
         !BlockEdit(w, x, y) && orig(w, x, y, type, mute, forced, player, style);
 
-    private int Strike(On.Terraria.NPC.orig_StrikeNPC orig, NPC npc, RootContext root, int damage, float knock,
+    protected override int Strike(On.Terraria.NPC.orig_StrikeNPC orig, NPC npc, RootContext root, int damage, float knock,
         int dir, bool crit, bool noEffect, int context, Entity source)
     {
         if (_npcSet.Contains(npc.netID) && root is ServerContext world &&
@@ -143,11 +115,11 @@ public partial class AntiCheatingToolPlugin
         return true;
     }
 
-    private void Skeletron(NpcHooks.orig_SpawnSkeletron orig, NPCSystemContext ctx, int player, bool redHat)
+    protected override void Skeletron(NpcHooks.orig_SpawnSkeletron orig, NPCSystemContext ctx, int player, bool redHat)
     {
         if (!BlockPlayer(ctx.root, player)) orig(ctx, player, redHat);
     }
 
-    private bool Mech(NpcHooks.orig_SpawnMechQueen orig, NPCSystemContext ctx, int player) =>
+    protected override bool Mech(NpcHooks.orig_SpawnMechQueen orig, NPCSystemContext ctx, int player) =>
         !BlockPlayer(ctx.root, player) && orig(ctx, player);
 }

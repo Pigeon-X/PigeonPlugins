@@ -1,4 +1,9 @@
 using DeathEvent;
+using TShockAPI.Extension;
+using TrProtocol.NetPackets;
+using Hooks = On.Terraria.NPCSystemContext;
+using Microsoft.Xna.Framework;
+using UnifiedServerProcess;
 using Terraria;
 using Terraria.ID;
 using Terraria.Net;
@@ -16,18 +21,21 @@ using static FixTools.PlayerState;
 using static FixTools.Utils;
 using GetDataHandlers = global::FixTools.CompatGetDataHandlers;
 
+[assembly: System.Reflection.AssemblyVersion("2026.12.23.0")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FixTools.Tests")]
+
 namespace FixTools;
 
 [ApiVersion(2, 1)]
-[PluginMetadata("FixTools", "2026.12.17", "羽学 / UnifierTSL port", "流光系统")]
-public partial class FixTools : TerrariaPlugin
+[PluginMetadata("FixTools", "2026.12.23", "羽学 / UnifierTSL port", "流光系统")]
+public partial class FixTools : LazyAPI.MaintenanceHooks, IHotReloadPlugin
 {
     #region 插件信息
     public override int InitializationOrder => 11;
-    public override string Name => PluginName;
-    public override string Author => "羽学";
-    public override Version Version => new(2026, 12, 17);
-    public override string Description => "本插件涵盖超级多功能,指令:/pt";
+    public string Name => PluginName;
+    public string Author => "羽学";
+    public Version Version => new(2026, 12, 23);
+    public string Description => "本插件涵盖超级多功能,指令:/pt";
     #endregion
 
     #region 静态变量
@@ -39,20 +47,65 @@ public partial class FixTools : TerrariaPlugin
     public static readonly string MainPath = Path.Combine(TShock.SavePath, PluginName); // 主文件夹路径
     public static readonly string ConfigPath = Path.Combine(MainPath, "配置文件.json"); // 配置文件路径
     private readonly Main _game;
-    private bool maintenanceOnly;
+    private bool maintenanceOnly, legacyStarted;
     private SurvivalPlan? survivalPlan;
 
-    // Dimension servers own login, world saves and game progression outside FixTools.
-    private static void BackupSpawn(object? sender, GetDataHandlers.SpawnEventArgs args)
-        => PlayerBackupService.BackupOnJoinIfMissing(args.Player);
+    // Login and progression stay with the existing account and dimension services.
+    protected override bool ManagedMode => maintenanceOnly;
+    protected override string? Plan => survivalPlan?.Snapshot;
+    protected override bool NoticeEnabled => Config.MotdEnabled;
+    protected override bool CanRetire() => maintenanceOnly && AccountService.Ready;
+    protected override string EffectiveSettings => Newtonsoft.Json.JsonConvert.SerializeObject(Config);
+    protected override void LoadCandidate()
+    {
+        if (!AccountService.Required || !AccountService.Ready || !File.Exists(ConfigPath))
+            throw new InvalidOperationException("账号服务或维护配置未就绪。");
+        maintenanceOnly = true;
+        ApplyMaintenance(Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>(File.ReadAllText(ConfigPath))
+            ?? throw new InvalidDataException("维护配置为空，保留运行版。"));
+        if (AccountService.Survival && File.Exists(SurvivalPlan.PathName))
+            survivalPlan = new SurvivalPlan();
+        if (Plan != ActivePlan || NoticeEnabled != NoticeRegistered)
+            throw new InvalidOperationException("进度计划或公告开关发生变化，请先核对配置。");
+    }
 
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TSPlayer, object> saved = new();
+    protected override void Notice(CommandArgs args)
+    {
+        if (Config.MotdEnabled && args.Player is {Active:true, IsLoggedIn:true} p && p.GetCurrentServer() is { } world)
+            Welcome(p, world);
+    }
+    protected override void JoinBackup(ref ReceivePacketEvent<SpawnPlayer> args)
+        => PlayerBackupService.BackupOnJoinIfMissing(args.GetTSPlayer());
+    protected override void Backup(CommandArgs args) => PlayerBackupService.HandleBackupCommand(args);
+    protected override void Restore(CommandArgs args) => PlayerBackupService.HandleRestoreCommand(args);
+    protected override void AutoSave(On.Terraria.MainSystemContext.orig_DoUpdate_AutoSave orig, Terraria.MainSystemContext self)
+        => NativeAutoSave(orig, self);
+    protected override bool Craft(On.Terraria.GameContent.CraftingRequestsSystemContext.orig_CanCraftFromChest orig,
+        Terraria.GameContent.CraftingRequestsSystemContext self, Terraria.Chest chest, int whoAmI)
+        => CanCraft.OnCanCraftFromChest(orig, self, chest, whoAmI);
+
+    protected override int NewNpc(Hooks.orig_NewNPC orig, NPCSystemContext self, Terraria.DataStructures.IEntitySource source, int x, int y, int type, int start, float a, float b, float c, float d, int target)
+        => survivalPlan!.NewNpc(orig, self, source, x, y, type, start, a, b, c, d, target);
+    protected override void SpawnPlayer(Hooks.orig_SpawnOnPlayer orig, NPCSystemContext self, int player, int type, float a, float b, float c, float d)
+        => survivalPlan!.SpawnPlayer(orig, self, player, type, a, b, c, d);
+    protected override void Boss(Hooks.orig_SpawnBoss orig, NPCSystemContext self, int x, int y, int type, int target, float a, float b, float c, float d)
+        => survivalPlan!.Boss(orig, self, x, y, type, target, a, b, c, d);
+    protected override void Wall(Hooks.orig_SpawnWOF orig, NPCSystemContext self, Vector2 position)
+        => survivalPlan!.Wall(orig, self, position);
+    protected override void Skeleton(Hooks.orig_SpawnSkeletron orig, NPCSystemContext self, int player, bool redHat)
+        => survivalPlan!.Skeleton(orig, self, player, redHat);
+    protected override bool Mech(Hooks.orig_SpawnMechQueen orig, NPCSystemContext self, int player)
+        => survivalPlan!.Mech(orig, self, player);
+    protected override int Strike(On.Terraria.NPC.orig_StrikeNPC orig, NPC npc, RootContext root, int damage, float knock, int dir, bool crit, bool noEffect, int context, Entity source)
+        => survivalPlan!.Strike(orig, npc, root, damage, knock, dir, crit, noEffect, context, source);
+    protected override void Show(CommandArgs args)
+        => survivalPlan!.Show(args);
 
     // LeaveEvent is conditional on IsActive. A proxy transfer can go straight to SocketResetEvent.
-    private void BackupLeave(ref ReadonlyNoCancelEventArgs<LeaveEvent> args)
+    protected override void BackupLeave(ref ReadonlyNoCancelEventArgs<LeaveEvent> args)
         => SaveDepartingPlayer(args.Content.Who, args.Content.Server);
 
-    private void BackupReset(ref ReadonlyNoCancelEventArgs<SocketResetEvent> args)
+    protected override void BackupReset(ref ReadonlyNoCancelEventArgs<SocketResetEvent> args)
         => SaveDepartingPlayer(args.Content.Who, args.Content.Server);
 
     private void SaveDepartingPlayer(int who, ServerContext server)
@@ -73,9 +126,9 @@ public partial class FixTools : TerrariaPlugin
     #endregion
 
     #region 注册与释放
-    public FixTools() : base(null!) { }
-    public FixTools(Main game) : base(game) { _game = game; }
-    public override void Initialize()
+    public FixTools() { }
+    public FixTools(Main game) { _game = game; }
+    protected override void InitializeStorage()
     {
         maintenanceOnly = AccountService.Required;
         if (maintenanceOnly)
@@ -84,15 +137,10 @@ public partial class FixTools : TerrariaPlugin
             LoadMaintenanceSettings();
             if (AccountService.Survival && File.Exists(SurvivalPlan.PathName))
                 survivalPlan = new SurvivalPlan();
-            GeneralHooks.ReloadEvent += ReloadMaintenance;
-            GetDataHandlers.PlayerSpawn.Register(BackupSpawn);
-            UnifierApi.EventHub.Netplay.LeaveEvent.Register(BackupLeave, HandlerPriority.AboveNormal);
-            UnifierApi.EventHub.Netplay.SocketResetEvent.Register(BackupReset, HandlerPriority.AboveNormal);
-            On.Terraria.GameContent.CraftingRequestsSystemContext.CanCraftFromChest += CanCraft.OnCanCraftFromChest;
-            AddBackupCommands();
             TShock.Log.ConsoleInfo("[FixTools] 已启用玩家备份、恢复和区域箱子合成保护");
             return;
         }
+        legacyStarted = true;
         LoadConfig(); // 加载配置文件
         ProgressControl.PControl.Enable(_game);
         GeneralHooks.ReloadEvent += ReloadConfig;
@@ -125,24 +173,13 @@ public partial class FixTools : TerrariaPlugin
         });
     }
 
-    protected override void Dispose(bool disposing)
+    protected override void Retire()
     {
-        if (disposing)
+        if (!maintenanceOnly && legacyStarted)
         {
             TShockAPI.Commands.ChatCommands.RemoveAll(x =>
                 x.CommandDelegate == PlayerBackupService.HandleBackupCommand ||
                 x.CommandDelegate == PlayerBackupService.HandleRestoreCommand);
-            if (maintenanceOnly)
-            {
-                survivalPlan?.Dispose();
-                GeneralHooks.ReloadEvent -= ReloadMaintenance;
-                GetDataHandlers.PlayerSpawn.UnRegister(BackupSpawn);
-                UnifierApi.EventHub.Netplay.LeaveEvent.UnRegister(BackupLeave);
-                UnifierApi.EventHub.Netplay.SocketResetEvent.UnRegister(BackupReset);
-                On.Terraria.GameContent.CraftingRequestsSystemContext.CanCraftFromChest -= CanCraft.OnCanCraftFromChest;
-                base.Dispose(disposing);
-                return;
-            }
             ProgressControl.PControl.Disable();
             GeneralHooks.ReloadEvent -= ReloadConfig;
             ServerApi.Hooks.GamePostInitialize.Deregister(this, this.GamePost);
@@ -169,7 +206,7 @@ public partial class FixTools : TerrariaPlugin
             x.CommandDelegate == TeamData.tvCmd ||
             x.CommandDelegate == ResetNow);
         }
-        base.Dispose(disposing);
+        legacyStarted = false;
     }
     #endregion
 
@@ -219,21 +256,35 @@ public partial class FixTools : TerrariaPlugin
         }
     }
 
-    private static void ReloadMaintenance(ReloadEventArgs args) => LoadMaintenanceSettings();
+    protected override void ReloadMaintenance(ReloadEventArgs args)
+    {
+        LoadMaintenanceSettings();
+        UpdateNotice(Config.MotdEnabled);
+        Changed();
+    }
+
+    private static void ApplyMaintenance(Configuration config)
+    {
+        config.AutoRegister = config.AutoPerm = config.AutoAddGM = config.AutoGod = false;
+        config.ProgressLock = config.NoVisualLimit = config.TeamMode = false;
+        config.MotdMess = (config.MotdMess ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+        config.MotdEnabled = config.MotdEnabled && config.MotdMess.Length != 0;
+        config.GameVersion = -1;
+        config.AllowRegionGroup ??= [];
+        Config = config;
+    }
 
     private static void LoadMaintenanceSettings()
     {
         Directory.CreateDirectory(MainPath);
         var config = File.Exists(ConfigPath) ? Configuration.Read() : new Configuration();
-        config.AutoRegister = config.AutoPerm = config.AutoAddGM = config.AutoGod = false;
-        config.ProgressLock = config.NoVisualLimit = config.TeamMode = config.MotdEnabled = false;
-        config.GameVersion = -1;
-        config.AllowRegionGroup ??= [];
-        Config = config;
+        ApplyMaintenance(config);
         if (!File.Exists(ConfigPath))
         {
             var settings = new Dictionary<string, object>
             {
+                ["启用进服公告"] = false,
+                ["进服公告1"] = Array.Empty<string>(),
                 ["玩家进入补备份"] = config.BackupPlayerOnJoin,
                 ["玩家退出备份"] = config.BackupPlayerOnLeave,
                 ["玩家备份保留数量"] = config.PlayerBackupKeep,

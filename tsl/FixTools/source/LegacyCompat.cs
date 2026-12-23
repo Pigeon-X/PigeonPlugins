@@ -70,7 +70,11 @@ public sealed class DropBossBagEventArgs : EventArgs { public int NpcArrayIndex 
 
 public sealed class ServerChatEventArgs : HandledEventArgs { public int Who { get; set; } public string Text { get; set; } = ""; public Terraria.Chat.ChatCommandId CommandId { get; set; } }
 
+#if TILE_BRIDGE
+public abstract class TerrariaPlugin : LazyAPI.TileHooks
+#else
 public abstract class TerrariaPlugin : BasePlugin
+#endif
 {
     protected TerrariaPlugin(Main game) { }
     public virtual string Name => GetType().Name;
@@ -80,6 +84,9 @@ public abstract class TerrariaPlugin : BasePlugin
     public int Order { get; set; }
     public abstract void Initialize();
     protected virtual void Dispose(bool disposing) { }
+#if TILE_BRIDGE
+    protected override void InitializeStorage() => Initialize();
+#else
     public override Task InitializeAsync(IPluginConfigRegistrar configRegistrar, ImmutableArray<PluginInitInfo> priorInitializations, CancellationToken cancellationToken = default)
     {
         Initialize();
@@ -90,13 +97,14 @@ public abstract class TerrariaPlugin : BasePlugin
         Dispose(true);
         return Task.CompletedTask;
     }
+#endif
 }
 
 public sealed class HookManager<T>
 {
     private readonly List<HookHandler<T>> _handlers = new();
-    public void Register(TerrariaPlugin plugin, HookHandler<T> handler) { if (handler != null) _handlers.Add(handler); }
-    public void Deregister(TerrariaPlugin plugin, HookHandler<T> handler) { _handlers.Remove(handler); }
+    public void Register(BasePlugin plugin, HookHandler<T> handler) { if (handler != null) _handlers.Add(handler); }
+    public void Deregister(BasePlugin plugin, HookHandler<T> handler) { _handlers.Remove(handler); }
     public void Invoke(T args) { HookHandler<T>[] snapshot; lock (_handlers) { if (_handlers.Count == 0) return; snapshot = _handlers.ToArray(); } foreach (var handler in snapshot) { try { handler(args); } catch { } } }
 }
 

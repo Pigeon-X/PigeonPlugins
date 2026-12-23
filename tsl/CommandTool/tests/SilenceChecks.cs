@@ -148,8 +148,9 @@ internal static class SilenceChecks
             try
             {
                 var manager=(WarpManager)RuntimeHelpers.GetUninitializedObject(typeof(WarpManager));
-                typeof(WarpManager).GetField("Warps",BindingFlags.Instance|BindingFlags.NonPublic)!
-                    .SetValue(manager,new List<Warp>{new(world.Main.worldID.ToString(),new Point(100,150),"大厅")});
+                var warps=typeof(WarpManager).GetField("Warps",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                var lobby=new Warp(world.Main.worldID.ToString(),new Point(100,150),"大厅");
+                warps.SetValue(manager,warps.FieldType==typeof(Warp[]) ? new[] { lobby } : new List<Warp> { lobby });
                 TShock.Warps=manager;
                 // The fixture has no UTSL main loop. Bind only this synchronous V2 test window.
                 typeof(ServerContext).GetProperty("IsRunning")!.SetValue(world,true);

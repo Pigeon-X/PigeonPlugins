@@ -9,10 +9,9 @@ using Hooks = On.Terraria.NPCSystemContext;
 namespace FixTools;
 
 // 城市和生存进程各自独立。三张生存地图使用同一份起算时间，重启不重新计时。
-internal sealed class SurvivalPlan : IDisposable
+internal sealed class SurvivalPlan
 {
     internal static string PathName => Path.Combine(TShock.SavePath, "流光系统", "ProgressControl.json");
-    private const string Key = "Pigeon.FixTools.ProgressPlan.v1";
     private sealed record Plan(bool 是否自动控制NPC进度, DateTimeOffset 开服日期, Dictionary<string, double> Boss封禁时长距开服日期);
     private static readonly Dictionary<string, int[]> Types = new()
     {
@@ -25,9 +24,8 @@ internal sealed class SurvivalPlan : IDisposable
         ["四柱"] = [493,507,422,517], ["月亮领主"] = [396,397,398,400,401]
     };
     private readonly Dictionary<int,(string Name, DateTimeOffset At)> locks = new();
-    private readonly ConcurrentDictionary<(RootContext,string),long> notices = new();
-    private readonly Command command;
-    private readonly string snapshot;
+    private readonly ConcurrentDictionary<(RootContext,string),long> notices = LazyAPI.MaintenanceHooks.PlanNotices;
+    internal string Snapshot { get; }
     internal SurvivalPlan()
     {
         var plan = JsonSerializer.Deserialize<Plan>(File.ReadAllText(PathName)) ?? throw new InvalidDataException("计划书为空");
@@ -40,38 +38,10 @@ internal sealed class SurvivalPlan : IDisposable
                 throw new InvalidDataException($"计划书缺少有效时间 {name}");
             foreach (var id in ids) locks.Add(id, (name, plan.开服日期.AddHours(h)));
         }
-        command = new Command("", Show, "进度锁", "pco") { HelpText = "查看生存 BOSS 解锁时间" };
-        snapshot = JsonSerializer.Serialize(plan);
-        try
-        {
-            Hooks.NewNPC += NewNpc;
-            Hooks.SpawnOnPlayer += SpawnPlayer;
-            Hooks.SpawnBoss += Boss;
-            Hooks.SpawnWOF += Wall;
-            Hooks.SpawnSkeletron += Skeleton;
-            Hooks.SpawnMechQueen += Mech;
-            On.Terraria.NPC.StrikeNPC += Strike;
-            TShockAPI.Commands.ChatCommands.Add(command);
-            AppDomain.CurrentDomain.SetData(Key, snapshot);
-            TShock.Log.ConsoleInfo($"[FixTools] 已启用生存计划书 {hours.Count} 项，起算 {plan.开服日期:O}");
-        }
-        catch { Dispose(); throw; }
+        Snapshot = JsonSerializer.Serialize(plan);
     }
 
-    public void Dispose()
-    {
-        if (ReferenceEquals(AppDomain.CurrentDomain.GetData(Key), snapshot)) AppDomain.CurrentDomain.SetData(Key, null);
-        TShockAPI.Commands.ChatCommands.Remove(command);
-        On.Terraria.NPC.StrikeNPC -= Strike;
-        Hooks.SpawnMechQueen -= Mech;
-        Hooks.SpawnSkeletron -= Skeleton;
-        Hooks.SpawnWOF -= Wall;
-        Hooks.SpawnBoss -= Boss;
-        Hooks.SpawnOnPlayer -= SpawnPlayer;
-        Hooks.NewNPC -= NewNpc;
-    }
-
-    private void Show(CommandArgs args)
+    internal void Show(CommandArgs args)
     {
         var now = DateTimeOffset.UtcNow;
         var nodes = locks.Values.Distinct().OrderBy(p => p.At).ToList();
@@ -98,20 +68,20 @@ internal sealed class SurvivalPlan : IDisposable
     }
 
     // 四柱属于持续事件，保留生成，在锁定期阻止伤害，避免解锁后事件无法继续。
-    private int Strike(On.Terraria.NPC.orig_StrikeNPC orig, NPC npc, RootContext root, int damage, float knock,
+    internal int Strike(On.Terraria.NPC.orig_StrikeNPC orig, NPC npc, RootContext root, int damage, float knock,
         int dir, bool crit, bool noEffect, int context, Entity source) =>
         Block(root, npc.type, true) ? 0 : orig(npc, root, damage, knock, dir, crit, noEffect, context, source);
-    private int NewNpc(Hooks.orig_NewNPC orig, NPCSystemContext self, Terraria.DataStructures.IEntitySource source,
+    internal int NewNpc(Hooks.orig_NewNPC orig, NPCSystemContext self, Terraria.DataStructures.IEntitySource source,
         int x, int y, int type, int start, float a, float b, float c, float d, int target) =>
         Block(self.root, type) ? Main.maxNPCs : orig(self, source, x, y, type, start, a, b, c, d, target);
-    private void SpawnPlayer(Hooks.orig_SpawnOnPlayer orig, NPCSystemContext self, int player, int type, float a, float b, float c, float d)
+    internal void SpawnPlayer(Hooks.orig_SpawnOnPlayer orig, NPCSystemContext self, int player, int type, float a, float b, float c, float d)
     { if (!Block(self.root, type)) orig(self, player, type, a, b, c, d); }
-    private void Boss(Hooks.orig_SpawnBoss orig, NPCSystemContext self, int x, int y, int type, int target, float a, float b, float c, float d)
+    internal void Boss(Hooks.orig_SpawnBoss orig, NPCSystemContext self, int x, int y, int type, int target, float a, float b, float c, float d)
     { if (!Block(self.root, type)) orig(self, x, y, type, target, a, b, c, d); }
-    private void Wall(Hooks.orig_SpawnWOF orig, NPCSystemContext self, Vector2 position)
+    internal void Wall(Hooks.orig_SpawnWOF orig, NPCSystemContext self, Vector2 position)
     { if (!Block(self.root, 113)) orig(self, position); }
-    private void Skeleton(Hooks.orig_SpawnSkeletron orig, NPCSystemContext self, int player, bool redHat)
+    internal void Skeleton(Hooks.orig_SpawnSkeletron orig, NPCSystemContext self, int player, bool redHat)
     { if (!Block(self.root, 35)) orig(self, player, redHat); }
-    private bool Mech(Hooks.orig_SpawnMechQueen orig, NPCSystemContext self, int player) =>
+    internal bool Mech(Hooks.orig_SpawnMechQueen orig, NPCSystemContext self, int player) =>
         !Block(self.root, 127) && !Block(self.root, 125) && !Block(self.root, 134) && orig(self, player);
 }

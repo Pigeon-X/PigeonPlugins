@@ -10,7 +10,8 @@ namespace TileHelper;
 
 internal static class CommandRunner
 {
-	private static int generation;
+	private static int generation, pending;
+    internal static bool Busy => Volatile.Read(ref pending) != 0;
 	internal static void Invalidate() => System.Threading.Interlocked.Increment(ref generation);
 
 	public static void Run(TSPlayer player, string text)
@@ -36,6 +37,7 @@ internal static class CommandRunner
 
 	private static async Task Dispatch(TSPlayer player, ServerContext world, string line, int epoch)
 	{
+        Interlocked.Increment(ref pending);
 		try
 		{
 			if (!world.Dispatcher.CheckAccess()) await world.Dispatcher.SwitchAsync();
@@ -60,6 +62,7 @@ internal static class CommandRunner
 				CommandSystem.GetOutcomeWriter<CommandExecutor>().Write(executor, outcome);
 		}
 		catch (Exception error) { TShock.Log.ConsoleError($"[TileHelper] 触发指令失败：{error.GetType().Name}"); }
+        finally { Interlocked.Decrement(ref pending); }
 	}
 
 	public static string Normalize(string text)

@@ -33,6 +33,42 @@ void Check(string name, bool ok)
     Console.WriteLine("PASS " + name);
     passed++;
 }
+var maintenance = typeof(FixTools.FixTools);
+var configPath = (string)maintenance.GetField("ConfigPath")!.GetValue(null)!;
+Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
+void ReloadNotice(string json)
+{
+    File.WriteAllText(configPath,json);
+    maintenance.GetMethod("LoadMaintenanceSettings",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null);
+}
+bool NoticeOn() => FixTools.FixTools.Config.MotdEnabled;
+ReloadNotice("""{"启用进服公告":true,"进服公告1":["欢迎来到 {地图}","/rules 指南"]}""");
+Check("maintenance keeps explicit intelligent announcement", NoticeOn());
+ReloadNotice("""{"玩家退出备份":true}""");
+Check("unspecified announcement stays off", !NoticeOn());
+BackupChecks.Run(scratch, Check);
+
+var opening = new DateTimeOffset(2026, 12, 23, 8, 0, 0, TimeSpan.FromHours(8));
+var hours = "史莱姆王 克苏鲁之眼 世界吞噬者 克苏鲁之脑 蜂后 巨鹿 骷髅王 血肉墙 史莱姆皇后 双子魔眼 毁灭者 机械骷髅王 猪龙鱼公爵 世纪之花 光之女皇 石巨人 拜月教教徒 四柱 月亮领主"
+    .Split(' ').ToDictionary(x => x, _ => 2.0);
+void WritePlan() => File.WriteAllText(SurvivalPlan.PathName, System.Text.Json.JsonSerializer.Serialize(
+    new { 是否自动控制NPC进度 = true, 开服日期 = opening, Boss封禁时长距开服日期 = hours }));
+WritePlan();
+var beforeCommands = Commands.ChatCommands.Count;
+var plan = new SurvivalPlan();
+var otherPlan = new SurvivalPlan();
+Check("prepare does not register duplicate progression commands", Commands.ChatCommands.Count == beforeCommands);
+Check("stable progression snapshot", plan.Snapshot == otherPlan.Snapshot);
+Check("boss lock until deadline", plan.Locked(50, opening) && !plan.Locked(50, opening.AddHours(2)));
+Check("all pillars and final boss parts locked", new[] {493,507,422,517,396,397,398,400,401}.All(id => plan.Locked(id, opening)));
+hours["史莱姆王"] = 4;
+WritePlan();
+Check("changed schedule has distinct snapshot", new SurvivalPlan().Snapshot != plan.Snapshot);
+hours.Remove("史莱姆王");
+WritePlan();
+bool rejected = false;
+try { _ = new SurvivalPlan(); } catch (InvalidDataException) { rejected = true; }
+Check("incomplete schedule rejected with original intact", rejected && plan.Locked(50, opening));
 var timer = new ProgressControl.Countdown();
 timer.Start(10, 1000);
 Check("first tick", timer.TryAdvance(1000, out var left) && left == 10);
@@ -58,6 +94,70 @@ world.Main.ActiveWorldFileData = new Terraria.IO.WorldFileData { UniqueId = Guid
 typeof(ServerContext).GetProperty("IsRunning")!.SetValue(world, true);
 typeof(ServerContext).GetProperty("RunningThread")!.SetValue(world, Thread.CurrentThread);
 UnifiedServerCoordinator.AddServer(world);
+var originalMode = Main.netMode;
+var originalAuto = Main.autoSave;
+int nativeSaves = 0;
+void CaptureSave(On.Terraria.WorldGenSystemContext.orig_saveAndPlay orig, WorldGenSystemContext self) => nativeSaves++;
+On.Terraria.WorldGenSystemContext.saveAndPlay += CaptureSave;
+On.Terraria.MainSystemContext.DoUpdate_AutoSave += FixTools.FixTools.NativeAutoSave;
+try
+{
+    Main.netMode = 2;
+    Main.autoSave = true;
+    world.Main.gameMenu = false;
+    void AdvanceSaveClock(int seconds)
+    {
+        var clock = world.Main.saveTime = System.Diagnostics.Stopwatch.StartNew();
+        var field = typeof(System.Diagnostics.Stopwatch).GetField("_startTimeStamp",BindingFlags.NonPublic|BindingFlags.Instance)!;
+        field.SetValue(clock, System.Diagnostics.Stopwatch.GetTimestamp()-seconds*System.Diagnostics.Stopwatch.Frequency);
+        world.Main.DoUpdate_AutoSave();
+    }
+    AdvanceSaveClock(601);
+    Check("native 10-minute save suppressed",nativeSaves==0);
+    AdvanceSaveClock(899);
+    Check("no early save",nativeSaves==0);
+    AdvanceSaveClock(901);
+    Check("native 15-minute save once",nativeSaves==1);
+    world.Main.DoUpdate_AutoSave();
+    Check("save clock reset",nativeSaves==1);
+    // Exercise both plugins together. A successful SaveManager log alone does not
+    // prove that CityPolicy allowed Terraria to reach its world writer.
+    var city = new PigeonCityPolicy.CityPolicy();
+    var cityConfig = new PigeonCityPolicy.CityPolicy.Settings { World=world.Name, RestrictInteractions=false };
+    int writes = 0;
+    void CaptureWrite(On.Terraria.IO.WorldFileSystemContext.orig__SaveWorld orig,
+        Terraria.IO.WorldFileSystemContext self, bool cloud, bool reset, bool temps, bool skip) => writes++;
+    On.Terraria.IO.WorldFileSystemContext._SaveWorld += CaptureWrite;
+    try
+    {
+        city.InitializeAsync(new FixtureRegistrar(cityConfig), []).GetAwaiter().GetResult();
+        Check("citysave remains registered",Commands.ChatCommands.Any(c=>c.Names.Contains("citysave")));
+        AdvanceSaveClock(601);
+        Check("city waits past ten minutes",nativeSaves==1);
+        AdvanceSaveClock(901);
+        Check("city allows fifteen-minute save",nativeSaves==2);
+        world.WorldFile.SaveWorld();
+        Check("city allows explicit world write",writes==1);
+    }
+    finally
+    {
+        city.ShutdownAsync().GetAwaiter().GetResult();
+        Check("citysave retained during handoff",Commands.ChatCommands.Count(c=>c.Names.Contains("citysave"))==1);
+        city.DisposeAsync(true).GetAwaiter().GetResult();
+        On.Terraria.IO.WorldFileSystemContext._SaveWorld -= CaptureWrite;
+    }
+    Check("citysave unregistered",!Commands.ChatCommands.Any(c=>c.Names.Contains("citysave")));
+    Main.autoSave = false;
+    AdvanceSaveClock(1000);
+    Check("autosave disabled",nativeSaves==2);
+}
+finally
+{
+    Main.netMode = originalMode;
+    Main.autoSave = originalAuto;
+    On.Terraria.MainSystemContext.DoUpdate_AutoSave -= FixTools.FixTools.NativeAutoSave;
+    On.Terraria.WorldGenSystemContext.saveAndPlay -= CaptureSave;
+}
 var player = new TestPlayer(slot) { Group = new Group("test"), FinishedHandshake = true };
 TShock.Players[slot] = player;
 world.Main.player[slot] = UnifiedServerCoordinator.players[slot] = new Player { whoAmI = slot, name = "test", active = true };

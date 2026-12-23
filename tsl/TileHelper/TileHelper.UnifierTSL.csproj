@@ -10,11 +10,11 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\Release\</OutputPath>
-    <DefineConstants>$(DefineConstants);UTSL</DefineConstants>
+    <DefineConstants>$(DefineConstants);UTSL;TILE_BRIDGE</DefineConstants>
     <NoWarn>$(NoWarn);CS0162;CS0219;CS0618;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625;CS8632;CS0168;CS1998</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="TileHelper\*.cs" />
+    <Compile Include="TileHelper\*.cs" Exclude="TileHelper\AutoBuildConfig.cs;TileHelper\GlobalOffsetConfig.cs;TileHelper\Config.cs;TileHelper\ConfigText.cs;TileHelper\PluginState.cs;TileHelper\RegionTriggerConfig.cs;TileHelper\SwitchCommandConfig.cs;TileHelper\StandCommand.cs;TileHelper\CooldownTracker.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="GlobalUsings.cs" />
     <Compile Include="..\FixTools\source\LegacyCompat.cs" Link="shared\LegacyCompat.cs" />
@@ -29,5 +29,8 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="TerrariaApi.Server" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" />
   </ItemGroup>
 </Project>

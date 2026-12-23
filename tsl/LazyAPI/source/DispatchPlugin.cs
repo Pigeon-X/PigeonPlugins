@@ -19,6 +19,12 @@ public abstract class DispatchPlugin<T> : BasePlugin where T : class
     protected virtual void Configure(IPluginConfigRegistrar registrar) { }
     protected virtual void ValidateExisting() { }
     protected virtual void InitializeStorage() { }
+    protected virtual Task InitializeColdAsync(IPluginConfigRegistrar registrar, CancellationToken token)
+    {
+        InitializeStorage();
+        return Task.CompletedTask;
+    }
+    protected virtual bool CandidateCurrent() => true;
 
     protected virtual bool WaitFor(string name) => false;
 
@@ -30,14 +36,14 @@ public abstract class DispatchPlugin<T> : BasePlugin where T : class
             if (WaitFor(init.Plugin.Name)) await init.InitializationTask;
         cancellationToken.ThrowIfCancellationRequested();
         Configure(registrar);
-        InitializeStorage();
+        await InitializeColdAsync(registrar, cancellationToken);
         Publish(Guid.Empty, Guid.NewGuid());
     }
 
     private void Publish(Guid old, Guid next)
     {
         var callbacks = CreateHandlers();
-        Slot.Publish(old, next, callbacks, Install, CanRetire);
+        Slot.Publish(old, next, callbacks, Install, CanRetire, CandidateCurrent);
         handlers = callbacks;
         id = next;
     }
@@ -94,9 +100,10 @@ public abstract class DispatchPlugin<T> : BasePlugin where T : class
     public sealed override Task ShutdownAsync(CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
+    protected virtual void Retire() { }
     public sealed override ValueTask DisposeAsync(bool disposing)
     {
-        if (disposing && Slot.Release(id)) Uninstall();
+        if (disposing) { if (Slot.Release(id)) Uninstall(); Retire(); }
         return ValueTask.CompletedTask;
     }
 }

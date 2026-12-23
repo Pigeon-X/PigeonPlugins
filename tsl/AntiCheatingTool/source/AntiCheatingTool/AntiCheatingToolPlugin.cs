@@ -8,21 +8,24 @@ using TerrariaApi.Server;
 using TrProtocol;
 using UnifierTSL.Logging;
 using UnifierTSL.Plugins;
+using UnifierTSL.Events.Core;
+using UnifierTSL.Events.Handlers;
+using TShockAPI.Hooks;
 
 namespace AntiCheatingTool;
 
-[PluginMetadata("AntiCheatingTool", "2.1.2.0", "yu", "出生点保护区拓展版")]
-public partial class AntiCheatingToolPlugin : TerrariaPlugin
+[PluginMetadata("AntiCheatingTool", "2.1.3.0", "yu", "出生点保护区拓展版")]
+public partial class AntiCheatingToolPlugin : TerrariaPlugin, IHotReloadPlugin
 {
 	private const int MaxPlayers = 256;
 
 	private Config _config = new Config();
 
-	private readonly ViolationTracker _summonViolations = new ViolationTracker();
+	private readonly ViolationTracker _summonViolations = Summons;
 
-	private readonly ViolationTracker _floodViolations = new ViolationTracker();
+	private readonly ViolationTracker _floodViolations = Flood;
 
-	private readonly ZoneTipService _zoneTips = new ZoneTipService();
+	private readonly ZoneTipService _zoneTips = new ZoneTipService(Tips, Initialized);
 
 	private HashSet<int> _projSet = new HashSet<int>();
 
@@ -32,7 +35,7 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 
 	public override string Author => "yu";
 
-	public override Version Version => new Version(2, 1, 2, 0);
+	public override Version Version => new Version(2, 1, 3, 0);
 
 	public override string Description => "出生点保护区拓展版：弹幕/召唤拦截 + 地表防爆 + 防物品洪水 + 多箱保护";
 
@@ -56,45 +59,37 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 	{
 	}
 
-	private Command command;
+    public override void Initialize()
+    {
+        _config = Config.Load();
+        WireLocalHandlers();
+        LogInfo("已加载 v" + Version + "，" + ProtectionZone.Describe(_config));
+    }
 
-	public override void Initialize()
-	{
-		_config = Config.Load();
-		RebuildSets();
-		ServerApi.Attach();
-		AttachProtection();
-		ServerApi.Hooks.ServerJoin.Register(this, OnServerJoin);
-		ServerApi.Hooks.ServerLeave.Register(this, OnServerLeave);
-		ServerApi.Hooks.NetGetData.Register(this, OnNetGetData);
-		CompatGetDataHandlers.ItemDrop += OnItemDrop;
-		List<Command> chatCommands = Commands.ChatCommands;
-		Command val = new Command("ac.admin", (CommandDelegate)OnAcCommand, new string[2] { "ac", "anticheat" });
-		val.HelpText = "AntiCheatingTool 管理指令";
-		val.HelpDesc = new string[7] { "/ac status —— 看三项开关 + 保护区参数", "/ac reload —— 重载配置（中文配置文件改完不用重启）", "/ac toggle nosummon|antiflood|multichest —— 开关对应功能", "/ac zone test —— 看自己是否在保护区内", "/ac zone radius <格> —— 热改地上和地下半径", "/ac zone depth <格> —— 热改地下深度", "/ac zone sky on|off —— 热改「出生点上空是否全保护」" };
-		chatCommands.Add(val);
-		command = val;
-		LogInfo("已加载 v" + Version?.ToString() + "，" + ProtectionZone.Describe(_config));
-		LogInfo("配置文件: " + Config.FilePath);
-	}
+    protected override string EffectiveSettings => Newtonsoft.Json.JsonConvert.SerializeObject(_config);
+    protected override void LoadCandidate()
+    {
+        _config = ConfigText.Parse(File.ReadAllText(Config.FilePath))
+            ?? throw new InvalidDataException("保护配置无效，保留运行版");
+        _config.Normalize();
+        WireLocalHandlers();
+    }
 
-	protected override void Dispose(bool disposing)
-	{
-		if (disposing)
-		{
-			if (command != null) Commands.ChatCommands.Remove(command);
-			command = null;
-			DetachProtection();
-			ServerApi.Detach();
-			ServerApi.Hooks.ServerJoin.Deregister(this, OnServerJoin);
-			ServerApi.Hooks.ServerLeave.Deregister(this, OnServerLeave);
-			ServerApi.Hooks.NetGetData.Deregister(this, OnNetGetData);
-			CompatGetDataHandlers.ItemDrop -= OnItemDrop;
-		}
-	}
+    // Only this assembly can raise these two compatibility events.
+    private void WireLocalHandlers()
+    {
+        RebuildSets();
+        ServerApi.Hooks.NetGetData.Register(this, OnNetGetData);
+        CompatGetDataHandlers.ItemDrop += OnItemDrop;
+    }
+
+    protected override void Login(PlayerPostLoginEventArgs args) => OnServerJoin(new JoinEventArgs { Who = args.Player.Index });
+    protected override void Logout(PlayerLogoutEventArgs args) => OnServerLeave(new LeaveEventArgs { Who = args.Player.Index });
+    protected override void Raw(ref ReadonlyEventArgs<ProcessPacketEvent> args) => ServerApi.OnRawPacket(ref args);
 
 	public void Reload()
 	{
+		Changed();
 		_config = Config.Load();
 		RebuildSets();
 	}
@@ -234,7 +229,7 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 		}
 	}
 
-	private void OnAcCommand(CommandArgs args)
+	protected override void OnAcCommand(CommandArgs args)
 	{
 		TSPlayer player = args.Player;
 		List<string> parameters = args.Parameters;
@@ -320,7 +315,7 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 		{
 			flag = ((name == "antiflood") ? config.Features.EnableAntiItemFlood : config.Features.EnableMultiChestProtect);
 		}
-		config.Save();
+		Changed(); config.Save();
 		p.SendSuccessMessage(text + " 已" + (flag ? "开启" : "关闭") + "，并写回配置文件。");
 	}
 
@@ -353,7 +348,7 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 				break;
 			}
 			config.Protection.SkyToSurface = parms[2].ToLowerInvariant() == "on";
-			config.Save();
+			Changed(); config.Save();
 			p.SendSuccessMessage("出生点上空全保护: " + OnOff(config.Protection.SkyToSurface));
 			break;
 		case "radius":
@@ -378,7 +373,7 @@ public partial class AntiCheatingToolPlugin : TerrariaPlugin
 			{
 				config.Protection.UndergroundDepth = result;
 			}
-			config.Save();
+			Changed(); config.Save();
 			p.SendSuccessMessage("已更新: " + ProtectionZone.Describe(config, p));
 			break;
 		}

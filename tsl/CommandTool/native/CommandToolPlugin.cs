@@ -7,58 +7,63 @@ using UnifierTSL;
 using UnifierTSL.Events.Core;
 using UnifierTSL.Events.Handlers;
 using UnifierTSL.Plugins;
-using UnifierTSL.Module;
 using UnifierTSL.Servers;
 
-[assembly: CoreModule]
 
 namespace CommandTool;
 
-[PluginMetadata("CommandTool","2.6.0","Pigeon-X","UTSL 原生指令工具，输入 /工具 分类管理开关、区域和标牌。配置只手动重载。")]
-public sealed partial class CommandToolPlugin:BasePlugin
+[PluginMetadata("CommandTool","2.6.1","Pigeon-X","UTSL 原生指令工具，输入 /工具 分类管理开关、区域和标牌。配置只手动重载。")]
+public sealed partial class CommandToolPlugin:LazyAPI.CommandToolHooks, IHotReloadPlugin
 {
     private const int MovedByCommandSuppressMs = 3000;
-    private readonly object _gate=new();
-    private readonly Dictionary<int,ToolPlayerState> _players=[];
-    private readonly Dictionary<ServerContext,long> _poll=[];
+    private readonly object _gate=Session.Gate;
+    private readonly Dictionary<int,ToolPlayerState> _players=Session.Players;
+    private readonly Dictionary<ServerContext,long> _poll=Session.Poll;
     private volatile ToolConfig _settings=new();
     private IPluginConfigHandle<ToolConfig>? _handle;
-    private ToolCommandRunner _runner=new();
+    private ToolCommandRunner _runner=Session.Runner;
     private volatile bool _running;
     private long _generation;
     public override int InitializationOrder=>TShock.Order+1;
-    public override async Task InitializeAsync(IPluginConfigRegistrar registrar,ImmutableArray<PluginInitInfo> prior,CancellationToken cancellationToken=default)
+    private int executing;
+    protected override bool CanRetire() => Volatile.Read(ref executing) == 0;
+    protected override bool WaitFor(string name) => name switch
     {
-        foreach(var item in prior)
+        "SignCommand" => throw new InvalidOperationException("请先停用旧 SignCommand，避免双重执行。"),
+        "TShock" => true, _ => false
+    };
+
+    protected override void LoadCandidate()
+    {
+        lock (_gate)
         {
-            if(item.Plugin.Name=="TShock")await item.InitializationTask.ConfigureAwait(false);
-            if(item.Plugin.Name=="SignCommand")throw new InvalidOperationException("CommandTool已合并标牌指令，请先停用旧SignCommand，避免双重执行。");
+            _settings=Session.Settings;
+            _generation=Session.Generation;
+            _running=true;
         }
+    }
+
+    protected override async Task InitializeColdAsync(IPluginConfigRegistrar registrar, CancellationToken cancellationToken)
+    {
         _handle=registrar.CreateConfigRegistration<ToolConfig>("CommandTool.v2.json",ConfigFormat.NewtonsoftJson)
             .WithDefault(static()=>new()).OnDeserializationFailure(DeserializationFailureHandling.ReturnNewInstance,false)
             // 外部改文件不自动重读；只有 /工具 重载 或 /reload 才重新加载。
             .TriggerReloadOnExternalChange(false).Complete();
         await _handle.RequestAsync(cancellationToken:cancellationToken).ConfigureAwait(false);
         Apply(ToolConfigStore.Read(_handle.FilePath));
-        _runner.Bind();BindProtection();_running=true;
-        NetPacketHandler.Register<HitSwitch>(OnSwitch,HandlerPriority.Highest);
-        NetPacketHandler.Register<RequestReadSign>(OnSignClick,HandlerPriority.Highest);
-        NetPacketHandler.Register<ReadSign>(OnSignConfirm,HandlerPriority.Highest);
-        NetPacketHandler.Register<TileChange>(OnTile,HandlerPriority.Highest);
-        UnifierApi.EventHub.Chat.MessageEvent.Register(OnHidden,HandlerPriority.Highest);
-        UnifierApi.EventHub.Game.PostUpdate.Register(OnUpdate,HandlerPriority.Lowest);
-        GeneralHooks.ReloadEvent+=OnReload;
-        UnifierApi.Logger.Info("[CommandTool] 2.6.0 已加载，输入 /工具 管理开关、区域和标牌。配置："+_handle.FilePath);
+        Session.Path=_handle.FilePath;
+        _running=true;
     }
     private void Reload()
     {
         lock(_gate)
         {
-            if(_handle is null)return;
+            var path=_handle?.FilePath??Session.Path;
+            if(path.Length==0)return;
             try
             {
-                var next=ToolConfigStore.Read(_handle.FilePath);
-                _handle.ModifyInMemory(_=>next);Apply(next);
+                var next=ToolConfigStore.Read(path);
+                _handle?.ModifyInMemory(_=>next);Apply(next);
             }
             catch(Exception e)
             {
@@ -66,33 +71,35 @@ public sealed partial class CommandToolPlugin:BasePlugin
             }
         }
     }
-    private void OnReload(ReloadEventArgs args){try{Reload();}catch(Exception e){UnifierApi.Logger.Warning("[CommandTool] 重载失败："+e.Message);}}
+    protected override void OnReload(ReloadEventArgs args){try{Reload();}catch(Exception e){UnifierApi.Logger.Warning("[CommandTool] 重载失败："+e.Message);}}
     private void Apply(ToolConfig config)
     {
         var next=ToolValidation.Snapshot(config);
-        lock(_gate){_settings=next;Interlocked.Increment(ref _generation);_players.Clear();_poll.Clear();}
+        lock(_gate)
+        {
+            _settings=Session.Settings=next;
+            Session.Generation=Interlocked.Increment(ref _generation);
+            _players.Clear();
+            _poll.Clear();
+            Changed();
+        }
     }
     private void Save(ToolConfig config)
     {
         var next=ToolValidation.Snapshot(config);
         lock(_gate)
         {
-            if(_handle is null)throw new InvalidOperationException("插件已卸载。");
-            ToolConfigStore.SaveAtomic(_handle.FilePath,next);
-            _handle.ModifyInMemory(_=>next);Apply(next);
+            var path=_handle?.FilePath??Session.Path;
+            if(path.Length==0)throw new InvalidOperationException("插件已卸载。");
+            ToolConfigStore.SaveAtomic(path,next);
+            _handle?.ModifyInMemory(_=>next);Apply(next);
         }
     }
-    public override Task ShutdownAsync(CancellationToken cancellationToken=default)
+    protected override void Retire()
     {
-        _running=false;Interlocked.Increment(ref _generation);
-        NetPacketHandler.UnRegister<HitSwitch>(OnSwitch);NetPacketHandler.UnRegister<RequestReadSign>(OnSignClick);
-        NetPacketHandler.UnRegister<ReadSign>(OnSignConfirm);NetPacketHandler.UnRegister<TileChange>(OnTile);
-        UnifierApi.EventHub.Chat.MessageEvent.UnRegister(OnHidden);UnifierApi.EventHub.Game.PostUpdate.UnRegister(OnUpdate);
-        GeneralHooks.ReloadEvent-=OnReload;
-        UnbindProtection();_runner.Unbind();
-        lock(_gate){_players.Clear();_poll.Clear();}_handle=null;return Task.CompletedTask;
+        _running=false;
+        _handle=null;
     }
-    public override async ValueTask DisposeAsync(bool disposing){await ShutdownAsync().ConfigureAwait(false);await base.DisposeAsync(disposing).ConfigureAwait(false);}
     private ToolPlayerState State(ToolActor actor)
     {
         lock(_gate)
@@ -119,7 +126,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
             if(_players.TryGetValue(actor.Slot,out var p)&&ReferenceEquals(p.Actor.Socket,actor.Socket))
             {p.Region.SuppressUntil=Environment.TickCount64+milliseconds;p.Region.Dwelling=null;}
     }
-    private void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
+    protected override void OnUpdate(ref ReadonlyNoCancelEventArgs<ServerEvent> args)
     {
         if(!_running)return;var server=args.Content.Server;long now=Environment.TickCount64;
         var config=_settings;if(!config.Enabled||!server.IsRunning)return;
@@ -148,6 +155,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
                 ||state.Cooldowns.GetValueOrDefault(binding.Id)>Environment.TickCount64)return;
             state.Cooldowns[binding.Id]=Environment.TickCount64+Math.Max(250,binding.CooldownMs);state.Executing=true;
         }
+        Interlocked.Increment(ref executing);
         _ = RunActions(state,binding);
     }
 
@@ -183,10 +191,10 @@ public sealed partial class CommandToolPlugin:BasePlugin
             }
         }
         catch (Exception e) { UnifierApi.Logger.Warning("[CommandTool] 自动动作异常（不向玩家输出）：" + e); }
-        finally { lock (_gate) state.Executing = false; }
+        finally { lock (_gate) state.Executing = false; Interlocked.Decrement(ref executing); }
     }
 
-    private void OnSwitch(ref ReceivePacketEvent<HitSwitch> args)
+    protected override void OnSwitch(ref ReceivePacketEvent<HitSwitch> args)
     {
         if(!_running)return;var actor=ToolActor.Capture(args.Server,args.Who);if(actor is null)return;
         int x=args.Packet.Position.X,y=args.Packet.Position.Y;
@@ -196,7 +204,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         var binding=Point(_settings.Switches,args.Server,entity.Value);
         if(binding is not null)Execute(state,binding); // 只执行指令；机械行为仍交给原版。
     }
-    private void OnSignClick(ref ReceivePacketEvent<RequestReadSign> args)
+    protected override void OnSignClick(ref ReceivePacketEvent<RequestReadSign> args)
     {
         if(!_running)return;var actor=ToolActor.Capture(args.Server,args.Who);if(actor is null)return;
         int x=args.Packet.Position.X,y=args.Packet.Position.Y;
@@ -209,7 +217,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         state.ConfirmX=entity.Value.X;state.ConfirmY=entity.Value.Y;state.ConfirmSuppressUntil=Environment.TickCount64+30000;
         if(!_settings.StrictSignText||binding.Text is null||binding.Text==entity.Value.Text)Execute(state,binding);
     }
-    private void OnSignConfirm(ref ReceivePacketEvent<ReadSign> args)
+    protected override void OnSignConfirm(ref ReceivePacketEvent<ReadSign> args)
     {
         if(!_running)return;var actor=ToolActor.Capture(args.Server,args.Who,false);if(actor is null)return;
         int x=args.Packet.Position.X,y=args.Packet.Position.Y;
@@ -227,7 +235,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         string incoming=args.Packet.Text??"";
         if(incoming!=entity.Value.Text)
         {
-            if(!_settings.ProtectSigns||CanEdit(actor.TS,"标牌")) {args.PacketProcessed+=SignEdited;return;}
+            if(!_settings.ProtectSigns||CanEdit(actor.TS,"标牌")) {args.PacketProcessed+=RouteSignEdited;return;}
             args.HandleMode=PacketHandleMode.Cancel;args.StopPropagation=true;
             actor.TS.SendData(TrProtocol.MessageID.SignNew,"",entity.Value.SignIndex,byte.MaxValue);return;
         }
@@ -237,7 +245,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
         if(state.ConfirmSuppressUntil>Environment.TickCount64&&state.ConfirmX==entity.Value.X&&state.ConfirmY==entity.Value.Y)return;
         if(_settings.SignConfirm&&(!_settings.StrictSignText||binding.Text is null||binding.Text==entity.Value.Text))Execute(state,binding);
     }
-    private void SignEdited(in ReceivePacketEvent<ReadSign> args,PacketHandleMode mode)
+    protected override void SignEdited(in ReceivePacketEvent<ReadSign> args,PacketHandleMode mode)
     {
         if(mode==PacketHandleMode.Cancel||!_running)return;
         var entity=ToolEntities.Sign(args.Server,args.Packet.Position.X,args.Packet.Position.Y);if(entity is null)return;
@@ -247,7 +255,7 @@ public sealed partial class CommandToolPlugin:BasePlugin
     }
     private bool CanEdit(TSPlayer player,string kind)=>player.HasPermission(_settings.EditPermission)
         ||(kind=="标牌"&&!string.IsNullOrWhiteSpace(_settings.LegacySignEditPermission)&&player.HasPermission(_settings.LegacySignEditPermission));
-    private void OnTile(ref ReceivePacketEvent<TileChange> args)
+    protected override void OnTile(ref ReceivePacketEvent<TileChange> args)
     {
         if(!_running||!_settings.Enabled)return;var actor=ToolActor.Capture(args.Server,args.Who,false);if(actor is null)return;
         int x=args.Packet.Position.X,y=args.Packet.Position.Y;
@@ -263,9 +271,9 @@ public sealed partial class CommandToolPlugin:BasePlugin
         if(!blocked&&_settings.ProtectRegions&&!CanEdit(actor.TS,"区域")&&RegionProtectsAt(args.Server,x,y))
         {kind="区域";blocked=true;}
         if(blocked) {args.HandleMode=PacketHandleMode.Cancel;args.StopPropagation=true;actor.TS.SendTileSquareCentered(x,y,4);}
-        else if(kind is not null)args.PacketProcessed+=EntityEdited;
+        else if(kind is not null)args.PacketProcessed+=RouteEntityEdited;
     }
-    private void EntityEdited(in ReceivePacketEvent<TileChange> args,PacketHandleMode mode)
+    protected override void EntityEdited(in ReceivePacketEvent<TileChange> args,PacketHandleMode mode)
     {
         if(mode==PacketHandleMode.Cancel||!_running)return;
         int x=args.Packet.Position.X,y=args.Packet.Position.Y;var copy=ToolValidation.Snapshot(_settings);bool changed=false;

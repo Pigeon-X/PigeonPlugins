@@ -6,29 +6,7 @@ namespace PigeonCityPolicy;
 
 public sealed partial class CityPolicy
 {
-    private void BindEnvironment()
-    {
-        Bind(() => On.Terraria.MainSystemContext.UpdateTime += UpdateTime,
-             () => On.Terraria.MainSystemContext.UpdateTime -= UpdateTime);
-        Bind(() => On.Terraria.NPCSystemContext.SpawnNPC += NaturalSpawn,
-             () => On.Terraria.NPCSystemContext.SpawnNPC -= NaturalSpawn);
-        Bind(() => On.Terraria.MainSystemContext.StartInvasion += StartInvasion,
-             () => On.Terraria.MainSystemContext.StartInvasion -= StartInvasion);
-        Bind(() => On.Terraria.MainSystemContext.StartRain += StartRain,
-             () => On.Terraria.MainSystemContext.StartRain -= StartRain);
-        Bind(() => On.Terraria.MainSystemContext.StartSlimeRain += StartSlimeRain,
-             () => On.Terraria.MainSystemContext.StartSlimeRain -= StartSlimeRain);
-        Bind(() => On.Terraria.GameContent.Events.SandstormSystemContext.StartSandstorm += StartSandstorm,
-             () => On.Terraria.GameContent.Events.SandstormSystemContext.StartSandstorm -= StartSandstorm);
-        Bind(() => On.Terraria.WorldGenSystemContext.dropMeteor += DropMeteor,
-             () => On.Terraria.WorldGenSystemContext.dropMeteor -= DropMeteor);
-        Bind(() => On.Terraria.WorldGenSystemContext.StartMeteorShower += StartMeteorShower,
-             () => On.Terraria.WorldGenSystemContext.StartMeteorShower -= StartMeteorShower);
-        Bind(() => On.Terraria.GameContent.Events.CultistRitualSystemContext.UpdateTime += UpdateCultistRitual,
-             () => On.Terraria.GameContent.Events.CultistRitualSystemContext.UpdateTime -= UpdateCultistRitual);
-    }
-
-    private void UpdateTime(On.Terraria.MainSystemContext.orig_UpdateTime orig, MainSystemContext self)
+    protected override void UpdateTime(On.Terraria.MainSystemContext.orig_UpdateTime orig, MainSystemContext self)
     {
         if (!IsCity(self.root))
         {
@@ -75,42 +53,42 @@ public sealed partial class CityPolicy
         if (changed) root.NetMessage.SendData(7);
     }
 
-    private void NaturalSpawn(On.Terraria.NPCSystemContext.orig_SpawnNPC orig, NPCSystemContext self)
+    protected override void NaturalSpawn(On.Terraria.NPCSystemContext.orig_SpawnNPC orig, NPCSystemContext self)
     {
         if (!IsCity(self.root)) orig(self);
     }
 
-    private void StartInvasion(On.Terraria.MainSystemContext.orig_StartInvasion orig, MainSystemContext self, int type)
+    protected override void StartInvasion(On.Terraria.MainSystemContext.orig_StartInvasion orig, MainSystemContext self, int type)
     {
         if (!IsCity(self.root)) orig(self, type);
     }
 
-    private void StartRain(On.Terraria.MainSystemContext.orig_StartRain orig, MainSystemContext self,
+    protected override void StartRain(On.Terraria.MainSystemContext.orig_StartRain orig, MainSystemContext self,
         bool instant, float? strengthOverride, bool guaranteeCoinRain)
     {
         if (!IsCity(self.root)) orig(self, instant, strengthOverride, guaranteeCoinRain);
     }
 
-    private void StartSlimeRain(On.Terraria.MainSystemContext.orig_StartSlimeRain orig, MainSystemContext self, bool announce)
+    protected override void StartSlimeRain(On.Terraria.MainSystemContext.orig_StartSlimeRain orig, MainSystemContext self, bool announce)
     {
         if (!IsCity(self.root)) orig(self, announce);
     }
 
-    private void StartSandstorm(On.Terraria.GameContent.Events.SandstormSystemContext.orig_StartSandstorm orig,
+    protected override void StartSandstorm(On.Terraria.GameContent.Events.SandstormSystemContext.orig_StartSandstorm orig,
         SandstormSystemContext self)
     {
         if (!IsCity(self.root)) orig(self);
     }
 
-    private bool DropMeteor(On.Terraria.WorldGenSystemContext.orig_dropMeteor orig, WorldGenSystemContext self, bool underground)
+    protected override bool DropMeteor(On.Terraria.WorldGenSystemContext.orig_dropMeteor orig, WorldGenSystemContext self, bool underground)
         => !IsCity(self.root) && orig(self, underground);
 
-    private void StartMeteorShower(On.Terraria.WorldGenSystemContext.orig_StartMeteorShower orig, WorldGenSystemContext self)
+    protected override void StartMeteorShower(On.Terraria.WorldGenSystemContext.orig_StartMeteorShower orig, WorldGenSystemContext self)
     {
         if (!IsCity(self.root)) orig(self);
     }
 
-    private void UpdateCultistRitual(On.Terraria.GameContent.Events.CultistRitualSystemContext.orig_UpdateTime orig,
+    protected override void UpdateCultistRitual(On.Terraria.GameContent.Events.CultistRitualSystemContext.orig_UpdateTime orig,
         CultistRitualSystemContext self)
     {
         if (!IsCity(self.root)) orig(self);

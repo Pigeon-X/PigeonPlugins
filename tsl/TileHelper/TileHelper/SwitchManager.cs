@@ -11,7 +11,7 @@ public class SwitchManager
 
 	private readonly CooldownTracker _cd;
 
-	private readonly Dictionary<string, SwitchCommandConfig> _absTable = new Dictionary<string, SwitchCommandConfig>();
+	private readonly Dictionary<string, SwitchCommandConfig> _absTable = LazyAPI.TileHooks.Session.Switches;
 
 	public SwitchManager(Config cfg, OffsetManager offset, CooldownTracker cd)
 	{

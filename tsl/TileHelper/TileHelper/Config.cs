@@ -65,7 +65,7 @@ public class Config
 			File.WriteAllText(FilePath, text);
 			return;
 		}
-		TShock.Log.ConsoleError("[TileHelper] 中文配置模板自检失败，已退回标准 JSON 写出 -> " + ConfigText.LastError);
+		UnifierTSL.UnifierApi.Logger.Error("[TileHelper] 中文配置模板自检失败，已退回标准 JSON 写出 -> " + ConfigText.LastError);
 		File.WriteAllText(FilePath, JsonConvert.SerializeObject((object)this, (Formatting)1));
 	}
 }

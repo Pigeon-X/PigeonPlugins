@@ -10,11 +10,11 @@
     <!-- Historical verification folders include obsolete OTAPI binaries. Only use explicit references. -->
     <EnableDefaultItems>false</EnableDefaultItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <Version>2.6.0</Version>
+    <Version>2.6.1</Version>
     <OutputPath>out\</OutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="native\*.cs" />
+    <Compile Include="native\*.cs" Exclude="native\ToolRuntimeState.cs;native\ToolModel.cs;native\ToolCommandRunner.cs" />
     <InternalsVisibleTo Include="CommandTool.Tests" />
   </ItemGroup>
   <ItemGroup>
@@ -25,5 +25,8 @@
     <Reference Include="Newtonsoft.Json"><HintPath>$(UtslReferenceDir)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(UtslReferenceDir)/MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.Utils"><HintPath>$(UtslReferenceDir)/MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" />
   </ItemGroup>
 </Project>

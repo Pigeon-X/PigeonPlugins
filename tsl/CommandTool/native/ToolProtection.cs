@@ -10,19 +10,7 @@ namespace CommandTool;
 public sealed partial class CommandToolPlugin
 {
     private readonly AsyncLocal<ToolActor?> _editingActor=new();
-    private void BindProtection()
-    {
-        On.Terraria.WorldGenSystemContext.KillTile+=OnKillTile;
-        On.Terraria.MessageBuffer.GetData_RootContext_int_int_refInt32+=OnMessageData;
-        NetPacketHandler.Register<TileSquare>(OnTileSquare,HandlerPriority.Highest);
-    }
-    private void UnbindProtection()
-    {
-        NetPacketHandler.UnRegister<TileSquare>(OnTileSquare);
-        On.Terraria.MessageBuffer.GetData_RootContext_int_int_refInt32-=OnMessageData;
-        On.Terraria.WorldGenSystemContext.KillTile-=OnKillTile;
-    }
-    private void OnMessageData(On.Terraria.MessageBuffer.orig_GetData_RootContext_int_int_refInt32 orig,
+    protected override void OnMessageData(On.Terraria.MessageBuffer.orig_GetData_RootContext_int_int_refInt32 orig,
         MessageBuffer self,RootContext root,int start,int length,out int messageType)
     {
         var previous=_editingActor.Value;
@@ -46,7 +34,7 @@ public sealed partial class CommandToolPlugin
     private bool RegionIntersects(ServerContext server,int left,int top,int right,int bottom)
         =>_settings.ProtectRegions&&_settings.Regions.Any(r=>r.Enabled&&InWorld(r,server)
             &&r.IntersectsExpanded(left,top,right,bottom,_settings.RegionProtectMargin));
-    private void OnKillTile(On.Terraria.WorldGenSystemContext.orig_KillTile orig,
+    protected override void OnKillTile(On.Terraria.WorldGenSystemContext.orig_KillTile orig,
         WorldGenSystemContext self,int x,int y,bool fail,bool effectOnly,bool noItem)
     {
         if(self.root is ServerContext selectingServer)
@@ -66,7 +54,7 @@ public sealed partial class CommandToolPlugin
         orig(self,x,y,fail,effectOnly,noItem);
         if(boundServer is not null&&kind!="区域")DisableMissing(boundServer,x-1,y-1,x+2,y+2);
     }
-    private void OnTileSquare(ref ReceivePacketEvent<TileSquare> args)
+    protected override void OnTileSquare(ref ReceivePacketEvent<TileSquare> args)
     {
         if(!_running||!_settings.Enabled)return;
         var actor=ToolActor.Capture(args.Server,args.Who,false);if(actor is null)return;
@@ -99,9 +87,9 @@ public sealed partial class CommandToolPlugin
             actor.TS.SendTileSquareCentered(left+data.Width/2,top+data.Height/2,size);
         }
         if(blocked){args.HandleMode=PacketHandleMode.Cancel;args.StopPropagation=true;}
-        else args.PacketProcessed+=SquareEdited;
+        else args.PacketProcessed+=RouteSquareEdited;
     }
-    private void SquareEdited(in ReceivePacketEvent<TileSquare> args,PacketHandleMode mode)
+    protected override void SquareEdited(in ReceivePacketEvent<TileSquare> args,PacketHandleMode mode)
     {
         if(mode==PacketHandleMode.Cancel||!_running)return;
         var d=args.Packet.Data;DisableMissing(args.Server,d.TilePosX-1,d.TilePosY-1,d.TilePosX+d.Width+1,d.TilePosY+d.Height+1);

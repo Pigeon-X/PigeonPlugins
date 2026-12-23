@@ -7,7 +7,7 @@ using UnifierTSL.Plugins;
 
 namespace TerrariaApi.Server;
 
-public abstract class TerrariaPlugin : BasePlugin
+public abstract class TerrariaPlugin : LazyAPI.AntiCheatHooks
 {
 	public virtual string Name => ((object)this).GetType().Name;
 
@@ -29,15 +29,5 @@ public abstract class TerrariaPlugin : BasePlugin
 	{
 	}
 
-	public override Task InitializeAsync(IPluginConfigRegistrar configRegistrar, ImmutableArray<PluginInitInfo> priorInitializations, CancellationToken cancellationToken = default(CancellationToken))
-	{
-		Initialize();
-		return Task.CompletedTask;
-	}
-
-	public override Task ShutdownAsync(CancellationToken cancellationToken = default(CancellationToken))
-	{
-		Dispose(disposing: true);
-		return Task.CompletedTask;
-	}
+    protected override void InitializeStorage() => Initialize();
 }

@@ -4,6 +4,26 @@ using UnifierTSL.Servers;
 using UnifierTSL.Surface.Hosting;
 using UnifierTSL.Surface.Prompting;
 
+// Production UTSL unifies its own assemblies for legacy TShock references.
+// The stand-alone test host has no plugin loader. Resolve test dependencies from its own output directory.
+internal static class FixtureRuntime
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Bind()
+    {
+        System.Runtime.Loader.AssemblyLoadContext.Default.Resolving += (context,name) =>
+        {
+            if (string.IsNullOrEmpty(name.Name) || name.Name != Path.GetFileName(name.Name)) return null;
+            var path = Path.Combine(AppContext.BaseDirectory, name.Name+".dll");
+            if (!File.Exists(path)) return null;
+            var local = System.Reflection.AssemblyName.GetAssemblyName(path);
+            if (!System.Reflection.AssemblyName.ReferenceMatchesDefinition(name,local)) return null;
+            return context.Assemblies.FirstOrDefault(a => a.GetName().Name == name.Name)
+                ?? context.LoadFromAssemblyPath(path);
+        };
+    }
+}
+
 internal sealed class FixtureConsole:ILauncherSurfaceHost
 {
     private readonly TextWriter _output=Console.Out;
@@ -17,20 +37,20 @@ internal sealed class FixtureConsole:ILauncherSurfaceHost
     public void RefreshAppearanceSettings(){}
     public void Dispose(){}
 }
-internal sealed class FixtureRegistrar:IPluginConfigRegistrar
+internal sealed class FixtureRegistrar(object? configured=null):IPluginConfigRegistrar
 {
     public string Directory=>Environment.CurrentDirectory;
     public IConfigOption DefaultOption=>throw new NotSupportedException();
-    public IConfigRegistrationBuilder<T> CreateConfigRegistration<T>(string path) where T:class,new()=>new FixtureConfig<T>(path);
-    public IConfigRegistrationBuilder<T> CreateConfigRegistration<T>(string path,ConfigFormat format) where T:class,new()=>new FixtureConfig<T>(path);
-    public IConfigRegistrationBuilder<T> CreateConfigRegistration<F,T>(string path) where F:IConfigFormatProvider,new() where T:class,new()=>new FixtureConfig<T>(path);
+    public IConfigRegistrationBuilder<T> CreateConfigRegistration<T>(string path) where T:class,new()=>new FixtureConfig<T>(path,configured as T);
+    public IConfigRegistrationBuilder<T> CreateConfigRegistration<T>(string path,ConfigFormat format) where T:class,new()=>CreateConfigRegistration<T>(path);
+    public IConfigRegistrationBuilder<T> CreateConfigRegistration<F,T>(string path) where F:IConfigFormatProvider,new() where T:class,new()=>CreateConfigRegistration<T>(path);
 }
-internal sealed class FixtureConfig<T>(string path):IConfigRegistrationBuilder<T>,IPluginConfigHandle<T> where T:class,new()
+internal sealed class FixtureConfig<T>(string path,T? configured=null):IConfigRegistrationBuilder<T>,IPluginConfigHandle<T> where T:class,new()
 {
-    private T? _value=new();
+    private T? _value=configured ?? new();
     public string FilePath=>path;
     public event AsyncConfigChangedHandler<T>? OnChangedAsync {add{} remove{}}
-    public IConfigRegistrationBuilder<T> WithDefault(Func<T> factory){_value=factory();return this;}
+    public IConfigRegistrationBuilder<T> WithDefault(Func<T> factory){_value=configured ?? factory();return this;}
     public IConfigRegistrationBuilder<T> OnSerializationFailure(SerializationFailureHandling h)=>this;
     public IConfigRegistrationBuilder<T> OnDeserializationFailure(DeserializationFailureHandling h,bool autoPersistFallback=true)=>this;
     public IConfigRegistrationBuilder<T> TriggerReloadOnExternalChange(bool enabled)=>this;

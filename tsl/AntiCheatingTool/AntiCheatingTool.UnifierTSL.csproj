@@ -33,6 +33,9 @@
     <Compile Include="../../tshock/AntiCheatingTool/源码/AntiCheatingTool/MultiChestProtect.cs" Link="source/AntiCheatingTool/MultiChestProtect.cs" />
     <Compile Include="../../tshock/AntiCheatingTool/源码/AntiCheatingTool/ViolationRule.cs" Link="source/AntiCheatingTool/ViolationRule.cs" />
     <Compile Include="../../tshock/AntiCheatingTool/源码/AntiCheatingTool/ZoneTipService.cs" Link="source/AntiCheatingTool/ZoneTipService.cs" />
-    <Compile Include="../../tshock/AntiCheatingTool/源码/AntiCheatingTool/ZoneTipState.cs" Link="source/AntiCheatingTool/ZoneTipState.cs" />
+    <Compile Remove="source/AntiCheatingTool/ViolationTracker.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" />
   </ItemGroup>
 </Project>

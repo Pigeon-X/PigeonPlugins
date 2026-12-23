@@ -12,35 +12,9 @@ namespace PigeonCityPolicy;
 
 public sealed partial class CityPolicy
 {
-    private void BindProtection()
+    protected override void CheckInteraction<T>(ref ReceivePacketEvent<T> args)
     {
-        RestrictInteraction<RequestReadSign>();
-        RestrictInteraction<ReadSign>();
-        RestrictInteraction<HitSwitch>();
-        RestrictInteraction<RequestChestOpen>();
-        RestrictInteraction<QuickStackChests>();
-
-        Bind(() => NetPacketHandler.Register<ChangeDoor>(ValidateDoor, HandlerPriority.BelowNormal),
-             () => NetPacketHandler.UnRegister<ChangeDoor>(ValidateDoor));
-
-        // Stop map effects rather than cancelling normal combat projectiles.
-        Bind(() => On.Terraria.Projectile.ExplodeTiles += ExplodeTiles,
-             () => On.Terraria.Projectile.ExplodeTiles -= ExplodeTiles);
-        Bind(() => On.Terraria.Projectile.ExplodeCrackedTiles += ExplodeCrackedTiles,
-             () => On.Terraria.Projectile.ExplodeCrackedTiles -= ExplodeCrackedTiles);
-        Bind(() => On.Terraria.Projectile.Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks += SpreadMaterial,
-             () => On.Terraria.Projectile.Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks -= SpreadMaterial);
-    }
-
-    private void RestrictInteraction<T>() where T : struct, INetPacket
-    {
-        Bind(() => NetPacketHandler.Register<T>(CheckInteraction, HandlerPriority.Higher),
-             () => NetPacketHandler.UnRegister<T>(CheckInteraction));
-    }
-
-    private void CheckInteraction<T>(ref ReceivePacketEvent<T> args) where T : struct, INetPacket
-    {
-        if (!IsCity(args.Server) || args.HandleMode != PacketHandleMode.None) return;
+        if (!restrictInteractions || !IsCity(args.Server) || args.HandleMode != PacketHandleMode.None) return;
         var player = TShock.Players[args.Who];
         if (player is { FinishedHandshake: true } && player.GetCurrentServer() == args.Server &&
             player.HasPermission(Permissions.antibuild)) return;
@@ -49,7 +23,7 @@ public sealed partial class CityPolicy
         args.StopPropagation = true;
     }
 
-    private void ValidateDoor(ref ReceivePacketEvent<ChangeDoor> args)
+    protected override void ValidateDoor(ref ReceivePacketEvent<ChangeDoor> args)
     {
         var server = args.Server;
         if (!IsCity(server) || args.HandleMode != PacketHandleMode.None) return;
@@ -66,8 +40,8 @@ public sealed partial class CityPolicy
 
         if (valid)
         {
-            if (!player!.HasPermission(Permissions.antibuild) ||
-                !player.HasBuildPermission(x, y, shouldWarnPlayer: false))
+            if (restrictInteractions && (!player!.HasPermission(Permissions.antibuild) ||
+                !player.HasBuildPermission(x, y, shouldWarnPlayer: false)))
             {
                 args.StopPropagation = true;
                 args.HandleMode = PacketHandleMode.Cancel;
@@ -89,19 +63,19 @@ public sealed partial class CityPolicy
         if (!valid) args.HandleMode = PacketHandleMode.Cancel;
     }
 
-    private void ExplodeTiles(On.Terraria.Projectile.orig_ExplodeTiles orig, Projectile self, RootContext root,
+    protected override void ExplodeTiles(On.Terraria.Projectile.orig_ExplodeTiles orig, Projectile self, RootContext root,
         Vector2 center, int radius, int minX, int maxX, int minY, int maxY, bool walls, bool hardmodeOres)
     {
         if (!IsCity(root)) orig(self, root, center, radius, minX, maxX, minY, maxY, walls, hardmodeOres);
     }
 
-    private void ExplodeCrackedTiles(On.Terraria.Projectile.orig_ExplodeCrackedTiles orig, Projectile self, RootContext root,
+    protected override void ExplodeCrackedTiles(On.Terraria.Projectile.orig_ExplodeCrackedTiles orig, Projectile self, RootContext root,
         Vector2 center, int radius, int minX, int maxX, int minY, int maxY)
     {
         if (!IsCity(root)) orig(self, root, center, radius, minX, maxX, minY, maxY);
     }
 
-    private void SpreadMaterial(
+    protected override void SpreadMaterial(
         On.Terraria.Projectile.orig_Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks orig,
         Projectile self, RootContext root, Point point, float size, Terraria.Utils.TileActionAttempt plot)
     {

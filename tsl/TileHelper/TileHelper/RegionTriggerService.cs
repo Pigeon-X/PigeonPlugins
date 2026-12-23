@@ -1,4 +1,5 @@
 using System;
+using static LazyAPI.TileSession;
 using System.Collections.Generic;
 using TShockAPI;
 
@@ -6,60 +7,29 @@ namespace TileHelper;
 
 public class RegionTriggerService
 {
-	private enum RectState
-	{
-		Unset,
-		Doing,
-		Completed
-	}
-
-	private sealed class AbsRect
-	{
-		public string WorldKey;
-
-		public int XMin;
-
-		public int XMax;
-
-		public int YMin;
-
-		public int YMax;
-
-		public RegionTriggerConfig Cfg;
-
-		public bool Contains(int x, int y)
-		{
-			if (x >= XMin && x <= XMax && y >= YMin)
-			{
-				return y <= YMax;
-			}
-			return false;
-		}
-	}
-
 	private readonly Config _cfg;
 
 	private readonly OffsetManager _offset;
 
 	private readonly CooldownTracker _cd;
 
-	private readonly List<AbsRect> _rects = new List<AbsRect>();
+	private readonly List<AbsRect> _rects = LazyAPI.TileHooks.Session.Rects;
 
-	private readonly int[] _playerRect = new int[256];
+	private readonly int[] _playerRect = LazyAPI.TileHooks.Session.PlayerRect;
 
-	private readonly RectState[] _playerState = new RectState[256];
+	private readonly RectState[] _playerState = LazyAPI.TileHooks.Session.PlayerState;
 
-	private readonly DateTime[] _enterTime = new DateTime[256];
+	private readonly DateTime[] _enterTime = LazyAPI.TileHooks.Session.EnterTime;
 
 	public RegionTriggerService(Config cfg, OffsetManager offset, CooldownTracker cd)
 	{
 		_cfg = cfg;
 		_offset = offset;
 		_cd = cd;
-		ResetAllPlayers();
+
 	}
 
-	private void ResetAllPlayers()
+	internal void ResetAllPlayers()
 	{
 		for (int i = 0; i < 256; i++)
 		{

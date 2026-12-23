@@ -29,29 +29,9 @@ public static class ServerApi
 		public static readonly HookManager<GreetPlayerEventArgs> NetGreetPlayer = new HookManager<GreetPlayerEventArgs>();
 	}
 
-	internal static void Attach()
-	{
-		PlayerHooks.PlayerPostLogin += Login;
-		PlayerHooks.PlayerLogout += Logout;
-		NetPacketHandler.ProcessPacketEvent.Register(OnRawPacket, HandlerPriority.Highest);
-	}
-
-	internal static void Detach()
-	{
-		PlayerHooks.PlayerPostLogin -= Login;
-		PlayerHooks.PlayerLogout -= Logout;
-		NetPacketHandler.ProcessPacketEvent.UnRegister(OnRawPacket);
-	}
-
-	private static void Login(PlayerPostLoginEventArgs args) =>
-		Hooks.ServerJoin.Invoke(new JoinEventArgs { Who = args.Player.Index });
-
-	private static void Logout(PlayerLogoutEventArgs args) =>
-		Hooks.ServerLeave.Invoke(new LeaveEventArgs { Who = args.Player.Index });
-
 	internal static bool IsSummon(short type) => type > 0 || (type >= -8 && type <= -1) || type == -10 || type == -16 || type == -19;
 
-	private static void OnRawPacket(ref ReadonlyEventArgs<ProcessPacketEvent> args)
+	internal static void OnRawPacket(ref ReadonlyEventArgs<ProcessPacketEvent> args)
 	{
 		var content = args.Content;
 		ReadOnlySpan<byte> rawData = content.RawData;

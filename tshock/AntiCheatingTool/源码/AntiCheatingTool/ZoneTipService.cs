@@ -10,6 +10,12 @@ public sealed class ZoneTipService
 
 	private readonly bool[] _initialized = new bool[256];
 
+    internal ZoneTipService(ZoneTipState[] states, bool[] initialized)
+    {
+        _states = states;
+        _initialized = initialized;
+    }
+
 	public ZoneTipService()
 	{
 		for (int i = 0; i < _states.Length; i++)

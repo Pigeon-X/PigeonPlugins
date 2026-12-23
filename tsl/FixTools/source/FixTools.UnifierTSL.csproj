@@ -33,4 +33,7 @@
     <Compile Include="../../../tshock/Shared/I18n.cs" Link="ProgressControl/I18n.cs" />
     <Compile Include="../../../tshock/FixTools/TsmRebuildClient.cs" Link="TsmRebuildClient.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../LazyAPI/LazyAPI.UnifierTSL.csproj" Private="false" />
+  </ItemGroup>
 </Project>

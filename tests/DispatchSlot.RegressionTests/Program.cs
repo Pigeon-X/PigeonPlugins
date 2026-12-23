@@ -48,7 +48,14 @@ Reject(() => slot.Restore(other, candidate, "other"), "mismatched rollback");
 Check(slot.Idle(initial) && Read() == "old" && installs == 1, "stable owner");
 Reject(() => slot.Invoke<string>(_ => throw new InvalidOperationException(), "offline"), "handler exception");
 Check(slot.Idle(initial), "failed callback releases its lease");
-slot.Publish(initial, candidate, "new", Install);
+var revision = 1;
+var prepared = revision;
+revision++;
+Reject(() => slot.Publish(initial, candidate, "new", Install, candidateCurrent: () => prepared == revision),
+    "configuration changed after prepare");
+Check(slot.Idle(initial) && Read() == "old" && installs == 1, "stale candidate preserves previous handlers");
+prepared = revision;
+slot.Publish(initial, candidate, "new", Install, candidateCurrent: () => prepared == revision);
 Check(!slot.Release(initial) && Read() == "new" && installs == 1, "retired instance cannot uninstall new owner");
 
 using var entered = new ManualResetEventSlim();

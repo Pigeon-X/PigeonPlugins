@@ -1,47 +1,59 @@
 using System.Collections.Immutable;
 using Terraria;
-using Terraria.IO;
 using TShockAPI;
 using UnifiedServerProcess;
 using UnifierTSL;
-using UnifierTSL.Module;
 using UnifierTSL.Plugins;
 using UnifierTSL.Servers;
 
-[assembly: CoreModule]
 
 namespace PigeonCityPolicy;
 
-[PluginMetadata("PigeonCityPolicy", "0.1.3", "Pigeon", "Fixed map and world rules for the UTSL city")]
-public sealed partial class CityPolicy : BasePlugin
+[PluginMetadata("PigeonCityPolicy", "1.0.1", "Pigeon", "Fixed map and world rules for the UTSL city")]
+public sealed partial class CityPolicy : LazyAPI.CityHooks, IHotReloadPlugin
 {
     public sealed class Settings
     {
         public string World { get; init; } = "";
         public string[]? Worlds { get; init; }
+        public bool RestrictInteractions { get; init; } = true;
     }
 
-    private readonly List<Action> unsubscribe = [];
+    private string path = "";
     private readonly HashSet<string> worlds = new(StringComparer.Ordinal);
     private string world = "";
-    private CancellationTokenSource? lifetime;
+    private bool restrictInteractions;
 
-    public override async Task InitializeAsync(IPluginConfigRegistrar registrar,
-        ImmutableArray<PluginInitInfo> previous, CancellationToken cancellationToken = default)
+    protected override void Configure(IPluginConfigRegistrar registrar) => path = Path.Combine(registrar.Directory, "policy.json");
+    protected override string EffectiveSettings => System.Text.Json.JsonSerializer.Serialize(
+        new { world, worlds = worlds.Order(StringComparer.Ordinal), restrictInteractions });
+    protected override void LoadCandidate()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));
+        if (string.IsNullOrWhiteSpace(settings?.World)) throw new InvalidDataException("主城世界为空，保留运行版。");
+        Apply(settings);
+    }
+
+    protected override async Task InitializeColdAsync(IPluginConfigRegistrar registrar, CancellationToken cancellationToken)
     {
         var handle = registrar.CreateConfigRegistration<Settings>("policy.json", ConfigFormat.SystemTextJson)
             .WithDefault(() => new Settings())
             .TriggerReloadOnExternalChange(false)
             .Complete();
         var settings = await handle.RequestAsync(cancellationToken: cancellationToken);
-        world = settings?.World ?? "";
+        Apply(settings ?? throw new InvalidDataException("主城设置为空"));
+    }
+
+    private void Apply(Settings settings)
+    {
+        world = settings.World;
         if (string.IsNullOrWhiteSpace(world))
         {
             UnifierApi.Logger.Warning("[PigeonCityPolicy] No World configured. Policy inactive.");
             return;
         }
         worlds.Add(world);
-        foreach (var name in settings?.Worlds ?? [])
+        foreach (var name in settings.Worlds ?? [])
         {
             if (string.Equals(name, world, StringComparison.Ordinal))
                 continue;
@@ -51,63 +63,9 @@ public sealed partial class CityPolicy : BasePlugin
                 UnifierApi.Logger.Warning($"[PigeonCityPolicy] Ignoring unsupported additional world '{name}'.");
         }
 
-        try
-        {
-            Bind(() => On.Terraria.IO.WorldFileSystemContext.SaveWorld += GateSave,
-                 () => On.Terraria.IO.WorldFileSystemContext.SaveWorld -= GateSave);
-            Bind(() => On.Terraria.IO.WorldFileSystemContext.InternalSaveWorld += GateInternalSave,
-                 () => On.Terraria.IO.WorldFileSystemContext.InternalSaveWorld -= GateInternalSave);
-            Bind(() => On.Terraria.MainSystemContext.DoUpdate_AutoSave += SkipAutoSave,
-                 () => On.Terraria.MainSystemContext.DoUpdate_AutoSave -= SkipAutoSave);
-            Bind(() => On.Terraria.NetplaySystemContext.StartServer += StartServer,
-                 () => On.Terraria.NetplaySystemContext.StartServer -= StartServer);
-            BindEnvironment();
-            BindProtection();
-            BindTransferNotifications();
-            var command = new Command(Permissions.worldsave, SaveFromCommand, "citysave")
-            {
-                HelpText = "Write the current city map to its official world file."
-            };
-            Bind(() => Commands.ChatCommands.Add(command), () => Commands.ChatCommands.Remove(command));
-            lifetime = new CancellationTokenSource();
-            UnifierApi.Logger.Info($"[PigeonCityPolicy] Active for UTSL worlds: {string.Join(", ", worlds)}. Default citysave target: {world}.");
-        }
-        catch
-        {
-            Stop();
-            throw;
-        }
+        restrictInteractions = settings.RestrictInteractions;
     }
 
     private bool IsCity(RootContext? root) => root is ServerContext server && worlds.Contains(server.Name);
 
-    private void Bind(Action subscribe, Action remove)
-    {
-        subscribe();
-        unsubscribe.Add(remove);
-    }
-
-    private void Stop()
-    {
-        if (lifetime is { } cancellation)
-        {
-            lifetime = null;
-            cancellation.Cancel();
-            cancellation.Dispose();
-        }
-        for (var i = unsubscribe.Count - 1; i >= 0; i--) unsubscribe[i]();
-        unsubscribe.Clear();
-    }
-
-    public override Task ShutdownAsync(CancellationToken cancellationToken = default)
-    {
-        Stop();
-        return Task.CompletedTask;
-    }
-
-    public override async ValueTask DisposeAsync(bool isDisposing)
-    {
-        Stop();
-        await base.DisposeAsync(isDisposing);
-    }
 }
