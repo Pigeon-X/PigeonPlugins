@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);UTSL_LOCALIZED</DefineConstants>
+    <ChineseJsonSource Condition="'$(ChineseJsonSource)' == ''">$(UtslSourceDir)/src/UnifierTSL/Plugins/ChineseJson.cs</ChineseJsonSource>
+    <StartupWorldsSource Condition="'$(StartupWorldsSource)' == ''">../../tsl/UTSLServerPlugin/src/AutoResetPlus/Core/StartupWorlds.cs</StartupWorldsSource>
+    <LazyReferenceDir Condition="'$(LazyReferenceDir)' == ''">$(UtslRuntimeDir)/plugins</LazyReferenceDir>
+    <UtslReferenceDir Condition="'$(UtslReferenceDir)' == ''">$(UtslRuntimeDir)/lib</UtslReferenceDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(ChineseJsonSource)" Link="ChineseJson.cs" />
+    <Compile Include="$(StartupWorldsSource)" Link="StartupWorlds.cs" />
+    <Compile Include="../../tshock/PlayerReward/Config.cs" Link="PlayerReward.Config.cs" />
+    <Compile Include="../../tsl/ProgressBag/source/Config.cs" Link="ProgressBag.Config.cs" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(UtslReferenceDir)/Newtonsoft.Json.dll" />
+    <Reference Include="LazyAPI" HintPath="$(LazyReferenceDir)/LazyAPI.dll" />
+  </ItemGroup>
+</Project>

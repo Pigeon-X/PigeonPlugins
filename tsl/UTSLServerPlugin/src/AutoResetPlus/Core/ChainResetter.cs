@@ -104,7 +104,6 @@ public sealed class ChainResetter(string configDir)
     private readonly string _configDir = configDir;
     private readonly string _cfgPath = Path.Combine(configDir, "MultiWorld.json");
     private readonly string _pendingPath = Path.Combine(configDir, "pending-reset.json");
-    private readonly string _utslConfigPath = Path.Combine("config", "config.json");
     private bool _running;
 
     private MultiWorldConfig Load()
@@ -200,6 +199,14 @@ public sealed class ChainResetter(string configDir)
         _running = true;
 
         MultiWorldConfig cfg = Load();
+        try { StartupWorlds.Validate(cfg.ServerWorkDir); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            _running = false;
+            TShock.Log.Error("[AutoResetPlus] 启动配置预检失败: " + error.Message);
+            who?.SendErrorMessage("[AutoResetPlus] 启动配置预检失败，未开始重置。");
+            return;
+        }
         if (args.Count > 0)
         {
             cfg.NextSeed = string.Join(" ", args);   // /reset 114514 这种直接指定种子
@@ -261,7 +268,8 @@ public sealed class ChainResetter(string configDir)
                     p?.Kick("[AutoResetPlus] 服务器正在整链重置...", true, true);
                 }
 
-                // 写 pending：记录本次重置的参数与种子
+                // 切换到源地图并回读成功后才记录本次重置，避免失败时留下误导下次启动的标记。
+                StartupWorlds.WriteSource(cfg.ServerWorkDir, cfg.SourceName, cfg.SourceWidth, seed);
                 File.WriteAllText(_pendingPath, JsonSerializer.Serialize(new
                 {
                     seed,
@@ -272,9 +280,6 @@ public sealed class ChainResetter(string configDir)
                     chain = cfg.WorldChain,
                     at = DateTime.Now.ToString("o"),
                 }, JsonOpts));
-
-                // 把 UTSL 启动列表改成「只留源地图」，这样重启后会专门生成它
-                WriteUtslStartupForSource(cfg, seed);
 
                 TShock.Log.Info("[AutoResetPlus] 阶段 1 完成：启动列表已切换为源地图，准备重启。");
                 RestartServer(cfg, delayMs: 3000);
@@ -353,8 +358,14 @@ public sealed class ChainResetter(string configDir)
         TShock.Log.Info($"[AutoResetPlus] 几何: 片宽 {sliceWidth} (200x{sliceWidth / 200}) Δ={sliceDelta}");
 
         // 1) 先写好 EdgeStitch 配置（按世界数）与启动列表（中间世界放第一）
+        try { StartupWorlds.WriteChain(cfg.ServerWorkDir, cfg.WorldChain, sliceWidth); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            TShock.Log.Error("[AutoResetPlus] 恢复启动列表失败，已停止部署: " + error.Message);
+            return;
+        }
+        TShock.Log.Info("[AutoResetPlus] UTSL 启动列表已恢复并回读确认。");
         WriteEdgeStitchConfig(cfg, sliceWidth, sliceDelta);
-        WriteUtslStartupForChain(cfg);
 
         // 2) 生成"切分+部署+启动"脚本，然后退出本进程
         string script = Path.Combine(Path.GetTempPath(), "utsl-slice-deploy.ps1");
@@ -708,91 +719,6 @@ public sealed class ChainResetter(string configDir)
         catch (Exception ex)
         {
             TShock.Log.Error("[AutoResetPlus] 写 EdgeStitch 配置失败: " + ex.Message);
-        }
-    }
-
-    private void WriteUtslStartupForSource(MultiWorldConfig cfg, string seed)
-    {
-        try
-        {
-            string path = Path.Combine(cfg.ServerWorkDir, "config", "config.json");
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
-            Dictionary<string, object?> root = JsonSerializer.Deserialize<Dictionary<string, object?>>(File.ReadAllText(path)) ?? [];
-
-            var entry = new Dictionary<string, object?>
-            {
-                ["name"] = cfg.SourceName,
-                ["worldName"] = cfg.SourceName,
-                ["seed"] = seed,
-                ["difficulty"] = "0",
-                ["size"] = cfg.SourceWidth.ToString(),
-                ["evil"] = "0",
-            };
-            if (root.TryGetValue("launcher", out object? launcherObj) && launcherObj is JsonElement le)
-            {
-                Dictionary<string, object?>? launcher = JsonSerializer.Deserialize<Dictionary<string, object?>>(le.GetRawText());
-                if (launcher is not null)
-                {
-                    launcher["autoStartServers"] = new List<object?> { entry };
-                    root["launcher"] = launcher;
-                }
-            }
-            File.WriteAllText(path, JsonSerializer.Serialize(root, JsonOpts));
-            TShock.Log.Info("[AutoResetPlus] UTSL 启动列表已切换为源地图: " + cfg.SourceName);
-        }
-        catch (Exception ex)
-        {
-            TShock.Log.Error("[AutoResetPlus] 写启动列表失败: " + ex.Message);
-        }
-    }
-
-    private void WriteUtslStartupForChain(MultiWorldConfig cfg)
-    {
-        try
-        {
-            string path = Path.Combine(cfg.ServerWorkDir, "config", "config.json");
-            Dictionary<string, object?> root = JsonSerializer.Deserialize<Dictionary<string, object?>>(File.ReadAllText(path)) ?? [];
-            List<object?> list = [];
-            // ★ 启动列表把【中间世界】放第一个：UTSL 的默认加入世界是列表首个，
-            //   这样新玩家出生在中间世界（而不是被扔到左/右边缘世界）。
-            List<string> ordered = [.. cfg.WorldChain];
-            if (ordered.Count >= 3)
-            {
-                string mid = ordered[ordered.Count / 2];
-                ordered.Remove(mid);
-                ordered.Insert(0, mid);
-            }
-            for (int i = 0; i < ordered.Count; i++)
-            {
-                list.Add(new Dictionary<string, object?>
-                {
-                    ["name"] = ordered[i],
-                    ["worldName"] = ordered[i],
-                    ["seed"] = (1000 + i).ToString(),
-                    ["difficulty"] = "0",
-                    // ★ 必须声明成【和切片文件完全一致的尺寸】：
-                    //   客户端的地图基准来自服务端下发的世界尺寸，声明成 "1"(4200x1200) 而文件是 4000x2400
-                    //   会让小地图整体错位（实测就是这个）。
-                    //   我们的宽度就是片宽，高度由 UTSL 按宽度推导（4000 -> 2400，正好匹配）。
-                    ["size"] = cfg.SliceWidth.ToString(),
-                    ["evil"] = "0",
-                });
-            }
-            if (root.TryGetValue("launcher", out object? launcherObj) && launcherObj is JsonElement le)
-            {
-                Dictionary<string, object?>? launcher = JsonSerializer.Deserialize<Dictionary<string, object?>>(le.GetRawText());
-                if (launcher is not null)
-                {
-                    launcher["autoStartServers"] = list;
-                    root["launcher"] = launcher;
-                }
-            }
-            File.WriteAllText(path, JsonSerializer.Serialize(root, JsonOpts));
-            TShock.Log.Info("[AutoResetPlus] UTSL 启动列表已恢复为世界链: " + string.Join(", ", cfg.WorldChain));
-        }
-        catch (Exception ex)
-        {
-            TShock.Log.Error("[AutoResetPlus] 恢复启动列表失败: " + ex.Message);
         }
     }
 

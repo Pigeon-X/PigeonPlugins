@@ -1,10 +1,13 @@
 using LazyAPI.Attributes;
 using LazyAPI.ConfigFiles;
 using LazyAPI.Utility;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnifierTSL.Plugins;
 
 namespace ProgressBag;
 
-[Newtonsoft.Json.JsonConverter(typeof(AwardConverter))]
+[JsonConverter(typeof(AwardConverter))]
 public class Award
 {
     public int netID = 22;
@@ -14,31 +17,61 @@ public class Award
     public int stack = 99;
 }
 
-internal sealed class AwardConverter : Newtonsoft.Json.JsonConverter<Award>
+internal sealed class AwardConverter : JsonConverter<Award>
 {
-    public override Award ReadJson(Newtonsoft.Json.JsonReader reader, Type objectType, Award? existingValue,
-        bool hasExistingValue, Newtonsoft.Json.JsonSerializer serializer)
+    private static string Label(string field) => ChineseJson.FieldName("progressbag", field, write: true);
+
+    public override Award ReadJson(JsonReader reader, Type objectType, Award? existingValue,
+        bool hasExistingValue, JsonSerializer serializer)
     {
-        var obj = Newtonsoft.Json.Linq.JObject.Load(reader, new Newtonsoft.Json.Linq.JsonLoadSettings {
-            DuplicatePropertyNameHandling = Newtonsoft.Json.Linq.DuplicatePropertyNameHandling.Error
-        });
-        int Number(string old, string name, int fallback)
+        var path = string.IsNullOrEmpty(reader.Path) ? "礼包奖励" : reader.Path;
+        JObject obj;
+        try
         {
-            if (obj[old] != null && obj[name] != null) throw new InvalidDataException("重复的礼包字段：" + name);
-            var value = obj[name] ?? obj[old];
-            return value == null ? fallback : value.Type == Newtonsoft.Json.Linq.JTokenType.Integer
-                ? (int)value : throw new InvalidDataException("礼包字段必须是整数：" + name);
+            obj = JObject.Load(reader, new JsonLoadSettings {
+                DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
+            });
         }
-        return new Award { netID=Number("netID","物品编号",22), prefix=Number("prefix","前缀编号",0), stack=Number("stack","数量",99) };
+        catch (JsonException error)
+        {
+            throw new InvalidDataException($"{path} 奖励格式错误或字段重复，位置 {reader.Path}。", error);
+        }
+
+        // 物品、数量必填。旧配置可省略前缀，仍表示无前缀，拼错的字段必须拒绝。
+        var fields = new Dictionary<string, int>(3, StringComparer.Ordinal);
+        foreach (var property in obj.Properties())
+        {
+            var key = ChineseJson.FieldName("progressbag", property.Name, write: false);
+            if (key is not (nameof(Award.netID) or nameof(Award.stack) or nameof(Award.prefix)))
+                throw new InvalidDataException($"{path} 无法识别的奖励字段 {property.Name}。");
+            if (property.Value.Type != JTokenType.Integer || !int.TryParse(property.Value.ToString(), out int value))
+                throw new InvalidDataException($"{path} 的{Label(key)}必须是有效整数。");
+            if (!fields.TryAdd(key, value))
+                throw new InvalidDataException($"{path} 的{Label(key)}重复。");
+        }
+
+        int Number(string field, int min, int max = int.MaxValue)
+        {
+            if (!fields.TryGetValue(field, out int value))
+                throw new InvalidDataException($"{path} 缺少{Label(field)}。");
+            if (value < min || value > max)
+                throw new InvalidDataException($"{path} 的{Label(field)}超出范围。");
+            return value;
+        }
+        return new Award {
+            netID = Number(nameof(Award.netID), 1),
+            stack = Number(nameof(Award.stack), 1),
+            prefix = fields.ContainsKey(nameof(Award.prefix)) ? Number(nameof(Award.prefix), 0, byte.MaxValue) : 0
+        };
     }
 
-    public override void WriteJson(Newtonsoft.Json.JsonWriter writer, Award? item, Newtonsoft.Json.JsonSerializer serializer)
+    public override void WriteJson(JsonWriter writer, Award? item, JsonSerializer serializer)
     {
         if (item == null) { writer.WriteNull(); return; }
         writer.WriteStartObject();
-        writer.WritePropertyName("物品编号"); writer.WriteValue(item.netID);
-        writer.WritePropertyName("前缀编号"); writer.WriteValue(item.prefix);
-        writer.WritePropertyName("数量"); writer.WriteValue(item.stack);
+        writer.WritePropertyName(Label(nameof(Award.netID))); writer.WriteValue(item.netID);
+        writer.WritePropertyName(Label(nameof(Award.prefix))); writer.WriteValue(item.prefix);
+        writer.WritePropertyName(Label(nameof(Award.stack))); writer.WriteValue(item.stack);
         writer.WriteEndObject();
     }
 }
